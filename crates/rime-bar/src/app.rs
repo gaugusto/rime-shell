@@ -185,7 +185,9 @@ impl App {
             size: Some((0, 0)),
             layer: Layer::Overlay,
             anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
-            exclusive_zone: None,
+            // -1: ignora as zonas exclusivas da barra, então a superfície cobre a tela inteira
+            // (inclusive a barra) e o cálculo do `gap` em `menu_view` vale a partir do topo.
+            exclusive_zone: Some(-1),
             margin: None,
             // OnDemand: recebe o teclado (Esc) ao ser clicado, sem roubar o foco de início.
             keyboard_interactivity: KeyboardInteractivity::OnDemand,

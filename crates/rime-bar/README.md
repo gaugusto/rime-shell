@@ -22,7 +22,7 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 | `workspaces` | Workspaces do niri (do monitor da barra ou de todos), com cores para foco, visível, vazio e urgente | clique foca; rolar troca para o vizinho |
 | `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique alterna para `format-alt` |
 | `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`) e com a central aberta (`open-background`); sino cortado com o "não perturbe" (`dnd-foreground`) | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
-| `theme` | Nome do tema de cores atual (`label`, com `{theme}`) | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
+| `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓ | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
 
 ### Menu de temas
 

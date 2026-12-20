@@ -1,17 +1,21 @@
-//! Tema de cores: mostra o nome do tema atual; clique abre um menu com todos os temas.
+//! Tema de cores: mostra um ícone de "trocar tema"; clique abre um menu com todos os temas.
 //!
 //! O módulo desenha só o botão e o painel do menu. O menu em si (superfície própria, fora
 //! da barra, fechada por clique fora ou Esc) é montado pelo `app.rs`, que sabe o monitor e
 //! a posição do módulo. A lista é relida ao abrir, então temas novos aparecem sem reiniciar.
 
-use iced::widget::{button, column, container, mouse_area, text};
-use iced::{mouse, Background, Border, Color, Element, Font, Length, Task};
+use iced::widget::{button, column, container, mouse_area, row, svg, text};
+use iced::{mouse, Alignment, Background, Border, Color, Element, Font, Length, Task};
 use rime_core::reader::Reader;
 
 use super::{Common, Context};
 
+/// Ícone de paleta de pintor (uma cor só: a cor vem da chave `foreground`).
+const PALETTE: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill-rule="evenodd" d="M12 2.5C6.8 2.5 2.5 6.6 2.5 11.7c0 3.1 2.2 5.3 5 5.3h1.6c.9 0 1.5.7 1.5 1.5 0 .4-.2.8-.4 1.1-.3.4-.4.8-.4 1.2 0 .9.7 1.7 1.7 1.7 5.3 0 9.5-4.3 9.5-9.6C21.5 6.4 17.2 2.5 12 2.5zM6 10a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0zM9 6.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0zM13.5 6.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0zM15 10.5a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0z"/></svg>"#;
+
 pub const KEYS: &[&str] = &[
-    "label",
+    "icon-size",
+    "foreground",
     "menu-width",
     "menu-radius",
     "menu-background",
@@ -29,8 +33,10 @@ pub enum Message {
 
 pub struct Theme {
     pub common: Common,
-    label: String,
-    /// Tema selecionado (o nome aparece em `{theme}` do rótulo e marca o item no menu).
+    icon: svg::Handle,
+    icon_size: f32,
+    icon_color: Color,
+    /// Tema selecionado (marcado com ✓ no menu).
     current: String,
     menu_width: f32,
     menu_radius: f32,
@@ -48,7 +54,9 @@ impl Theme {
         };
         let foreground = common.foreground;
         Self {
-            label: r.string(section, "label").unwrap_or_else(|| "{theme}".into()),
+            icon: svg::Handle::from_memory(PALETTE),
+            icon_size: r.length_opt(section, "icon-size").unwrap_or(common.font_size + 3.0).max(6.0),
+            icon_color: color(r, "foreground", foreground),
             current: rime_core::theme::current_theme(),
             menu_width: r.length(section, "menu-width", 180.0).max(40.0),
             menu_radius: r.length(section, "menu-radius", 6.0),
@@ -72,9 +80,12 @@ impl Theme {
     }
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
-        let label = self.label.replace("{theme}", &self.current);
-        let label = text(label).size(self.common.font_size).font(ctx.font).color(self.common.foreground);
-        mouse_area(label)
+        let color = self.icon_color;
+        let icon = svg(self.icon.clone())
+            .width(self.icon_size)
+            .height(self.icon_size)
+            .style(move |_, _| svg::Style { color: Some(color) });
+        mouse_area(icon)
             .on_press(Message::Open(ctx.output.to_string()))
             .interaction(mouse::Interaction::Pointer)
             .into()
@@ -89,9 +100,13 @@ impl Theme {
             .iter()
             .map(|name| {
                 let is_current = name == current;
-                let label = if is_current { format!("✓ {name}") } else { format!("   {name}") };
                 let text_color = if is_current { fg_current } else { fg };
-                let item = text(label).size(size).font(font).color(text_color);
+                // Célula de largura fixa para a marca: os nomes começam na mesma coluna,
+                // com ou sem ✓ (a fonte é proporcional, então espaços não bastam).
+                let mark = text(if is_current { "✓" } else { "" }).size(size).font(font).color(text_color);
+                let mark = container(mark).width(Length::Fixed(size * 1.2));
+                let name_text = text(name.clone()).size(size).font(font).color(text_color);
+                let item = row![mark, name_text].align_y(Alignment::Center);
                 button(item)
                     .on_press(Some(name.clone()))
                     .padding([4, 8])
