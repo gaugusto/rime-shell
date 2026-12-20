@@ -1,0 +1,86 @@
+# rime-lock
+
+Bloqueio de tela do rime-shell. Usa o protocolo `ext-session-lock-v1` (via
+[iced_sessionlock](https://crates.io/crates/iced_sessionlock)), com uma superfície em
+cada monitor, e confere a senha pelo PAM (libpam ligada diretamente, sem `bindgen`).
+
+Se o programa travar ou for morto, o compositor mantém a sessão bloqueada e nada fica
+visível. No niri, para sair dessa situação, mude para outro TTY (Ctrl+Alt+F2), entre e
+rode de novo um bloqueador apontando para a sessão gráfica (ex.: `WAYLAND_DISPLAY=wayland-1 rime-lock`; veja o nome do socket em `$XDG_RUNTIME_DIR`); ao desbloquear por ele, a sessão volta.
+
+## Uso
+
+```sh
+rime-lock                 # bloqueia já (o comando fica rodando até desbloquear)
+rime-lock --daemonize     # ou -f: volta assim que o bloqueio estiver confirmado
+rime-lock --check-config  # confere a configuração sem bloquear
+```
+
+| Tecla | Ação |
+|---|---|
+| Enter | Confere a senha |
+| Esc, Ctrl+U, Ctrl+Backspace | Apaga o que foi digitado |
+| Backspace | Apaga o último caractere |
+
+A digitação vale em qualquer monitor (o teclado é lido direto dos eventos, sem campo
+de texto). Durante a conferência, novas teclas são ignoradas.
+
+Resposta visual:
+
+- cada tecla faz a borda acender (uma cor ao digitar, outra ao apagar) e a bolinha nova
+  saltar e encolher;
+- senha errada faz o campo tremer, e a mensagem de erro aparece abaixo dele;
+- com o Caps Lock ativado aparece "Caps Lock ativado". O estado vem do LED do teclado
+  (`/sys/class/leds/*::capslock`) e da forma das letras digitadas (maiúscula sem Shift).
+  O LED só é levado em conta quando muda, para um teclado sem luz não desmentir as letras.
+
+### `--daemonize`
+
+Sem a opção, o comando só termina ao desbloquear. Com `-f`/`--daemonize`, o processo se
+divide ao iniciar: a tela de bloqueio segue em segundo plano e o comando volta com código
+0 assim que o compositor confirma que todas as telas estão cobertas (evento `locked` do
+protocolo), ou com 1 se algo falhar antes. É o que convém antes de suspender: a
+suspensão só acontece com a tela já bloqueada.
+
+Se já houver outra tela de bloqueio ativa, o compositor recusa o bloqueio (evento
+`finished`) e o rime-lock sai com código 1 e uma mensagem, em vez de ficar parado.
+
+Diagnóstico: `RIME_LOCK_DEBUG=1 rime-lock` registra na saída de erro cada tecla recebida
+(só o tipo e o monitor), o tamanho da senha e os redesenhos. O conteúdo digitado nunca é
+registrado.
+
+## Segurança
+
+- **Antes de bloquear**, o programa confere se o serviço PAM existe
+  (`/etc/pam.d/<pam-service>`). Sem ele o PAM usaria o serviço `other`, que recusa tudo,
+  e a tela nunca mais desbloquearia; nesse caso o rime-lock sai com erro sem bloquear.
+- Só a etapa `auth` do PAM é usada (como no swaylock): a etapa `account` poderia recusar,
+  por exemplo, quem está com a senha expirada.
+- A senha fica num buffer de tamanho fixo e é apagada da memória depois de cada
+  tentativa, inclusive a cópia entregue ao PAM.
+- Avisos do PAM (ex.: conta bloqueada pelo `pam_faillock` após várias tentativas) aparecem
+  abaixo do campo.
+
+## Configuração
+
+`~/.config/rime-lock/rime-lock.conf` (veja `rime-lock --print-default`). Destaques:
+
+- `[general] pam-service`: padrão `login`.
+- `[general] clock-format` / `date-format` / `locale`: formatos do strftime; nomes de dias
+  e meses no idioma de `LC_TIME`/`LANG` ou de `locale`.
+- `[background] image` e `dim`: imagem de fundo (cobre a tela) e escurecimento.
+- `[input] border-*`: a cor da borda indica o estado (vazio, digitando, conferindo, erro).
+- `[input] key-highlight` / `delete-highlight` / `feedback`: a cada tecla a borda acende
+  (uma cor ao digitar, outra ao apagar) e a bolinha nova salta e encolhe; `feedback = 0` desliga.
+- `[input] shake` / `shake-distance`: duração e deslocamento do tremor; `shake = 0` desliga.
+- `[general] show-caps-lock` e `[message] warning`: aviso de Caps Lock e a cor dele.
+
+## Com o niri
+
+```kdl
+binds {
+    Mod+Alt+L { spawn "rime-lock"; }
+}
+```
+
+No `[before-sleep]` do rime-idle, use `rime-lock --daemonize`.

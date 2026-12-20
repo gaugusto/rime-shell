@@ -1,0 +1,28 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[workspace.dependencies]
+rime-core = { path = "crates/rime-core" }
+iced = { version = "0.14", features = ["image", "svg", "tokio"] }
+nucleo-matcher = "0.3.1"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+# iced_layershell 0.19.1 com uma correção: reconfigura a superfície quando o wgpu devolve
+# Outdated/Lost ao apresentar (antes ela parava de redesenhar). Veja vendor/README.md.
+# O iced_sessionlock 0.19.1 recebe a mesma correção.
+[patch.crates-io]
+iced_layershell = { path = "vendor/iced_layershell" }
+# Mesma correção para o iced_sessionlock 0.19.1 (usado pelo rime-lock).
+iced_sessionlock = { path = "vendor/iced_sessionlock" }
+# sessionlockev 0.19.1 com os eventos locked/finished do protocolo (antes ignorados).
+sessionlockev = { path = "vendor/sessionlockev" }

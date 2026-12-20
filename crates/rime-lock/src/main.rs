@@ -1,0 +1,130 @@
+//! rime-lock: bloqueio de tela do rime-shell.
+//!
+//! Bloqueia a sessão pelo protocolo ext-session-lock-v1 (uma superfície por monitor) e
+//! confere a senha pelo PAM. Se o programa travar ou for morto, o compositor mantém a
+//! tela bloqueada: nada fica visível.
+
+mod app;
+mod caps;
+mod daemon;
+mod pam;
+mod style;
+
+use std::io::Write;
+use std::process::ExitCode;
+
+use app::App;
+
+pub const PROGRAM: &str = "rime-lock";
+pub const DEFAULT_CONF: &str = include_str!("../rime-lock.conf");
+
+fn help() -> String {
+    format!(
+        "\
+rime-lock: bloqueio de tela do rime-shell
+
+USO:
+    rime-lock [OPÇÕES]
+
+Bloqueia a sessão em todos os monitores (protocolo ext-session-lock-v1) até a senha
+do usuário ser confirmada pelo PAM (serviço em [general] pam-service).
+
+OPÇÕES:
+    -f, --daemonize       Volta ao terminal só depois que o compositor confirma o
+                          bloqueio, e segue em segundo plano. Use antes de suspender.
+
+TECLADO:
+    Enter                 Confere a senha
+    Esc, Ctrl+U           Apaga o que foi digitado
+    Backspace             Apaga o último caractere (Ctrl+Backspace apaga tudo)
+
+CONFIGURAÇÃO:
+    ~/.config/rime-lock/rime-lock.conf  (veja --print-default)
+
+{}",
+        rime_core::cli::COMMON_HELP
+    )
+}
+
+fn main() -> ExitCode {
+    let mut startup = match rime_core::bootstrap(PROGRAM, env!("CARGO_PKG_VERSION"), &help(), DEFAULT_CONF) {
+        Ok(s) => s,
+        Err(code) => return code,
+    };
+    let mut daemonize = false;
+    for arg in std::mem::take(&mut startup.args) {
+        match arg.as_str() {
+            "-f" | "--daemonize" => daemonize = true,
+            other => {
+                eprintln!("{PROGRAM}: opção desconhecida: {other} (veja --help)");
+                return ExitCode::from(2);
+            }
+        }
+    }
+    let settings = style::Settings::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics);
+    if let Some(code) = startup.finish() {
+        return code;
+    }
+
+    // Antes de bloquear, garante que será possível desbloquear.
+    if !pam::service_exists(&settings.pam_service) {
+        eprintln!(
+            "{PROGRAM}: serviço PAM não encontrado: {} (procurado em /etc/pam.d); a tela não foi bloqueada",
+            settings.pam_service
+        );
+        return ExitCode::FAILURE;
+    }
+    let Some((user, full_name)) = pam::current_user() else {
+        eprintln!("{PROGRAM}: não foi possível descobrir o usuário atual; a tela não foi bloqueada");
+        return ExitCode::FAILURE;
+    };
+
+    // Antes de qualquer thread (o iced cria várias): dividir o processo só é seguro aqui.
+    let notifier = if daemonize {
+        match daemon::daemonize() {
+            Ok(n) => Some(n),
+            Err(e) => {
+                eprintln!("{PROGRAM}: não foi possível ir para segundo plano: {e}; a tela não foi bloqueada");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        None
+    };
+    iced_sessionlock::lock_events::on_locked(move || {
+        if std::env::var_os("RIME_LOCK_DEBUG").is_some() {
+            let _ = writeln!(std::io::stderr(), "rime-lock[debug] o compositor confirmou o bloqueio");
+        }
+        if let Some(n) = notifier {
+            n.notify();
+        }
+    });
+    // Recusado (ex.: outro bloqueador já ativo): sem isto, o programa ficaria parado sem tela.
+    iced_sessionlock::lock_events::on_finished(|| {
+        let _ = writeln!(
+            std::io::stderr(),
+            "{PROGRAM}: o compositor recusou ou encerrou o bloqueio (já há outra tela de bloqueio ativa?)"
+        );
+        std::process::exit(1);
+    });
+
+    // Não há campo de texto: dispensa a thread da área de transferência.
+    iced_sessionlock::disable_clipboard();
+
+    let default_font = settings.font;
+    let background = settings.background;
+    let boot = move || App::new(settings.clone(), user.clone(), full_name.clone());
+    let result = iced_sessionlock::application(boot, App::update, App::view)
+        .subscription(App::subscription)
+        .style(move |_, _| iced::theme::Style { background_color: background, text_color: iced::Color::WHITE })
+        .settings(iced_sessionlock::Settings { default_font, ..Default::default() })
+        .run();
+
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("{PROGRAM}: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

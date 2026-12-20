@@ -1,0 +1,190 @@
+//! Opções da barra ([bar]), ordem dos módulos ([layout]) e criação dos módulos ([module.*]).
+
+use iced::{Color, Font};
+use rime_core::reader::Reader;
+use rime_core::{iced_ext, value, Conf, Diagnostics, Palette};
+
+use crate::modules::{self, Common, Module};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Position {
+    Top,
+    Bottom,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerKind {
+    Top,
+    Bottom,
+    Overlay,
+}
+
+#[derive(Debug, Clone)]
+pub struct Bar {
+    pub position: Position,
+    pub layer: LayerKind,
+    pub height: u32,
+    /// [vertical, horizontal]
+    pub margin: [f32; 2],
+    pub exclusive: bool,
+    /// Vazio = todos os monitores.
+    pub outputs: Vec<String>,
+    pub background: Color,
+    pub foreground: Color,
+    pub border: Color,
+    pub border_width: f32,
+    pub radius: f32,
+    pub padding: [f32; 2],
+    pub spacing: f32,
+    pub font: Font,
+    pub font_size: f32,
+}
+
+/// Índices em `Config::modules`, por parte da barra.
+#[derive(Debug, Clone, Default)]
+pub struct Layout {
+    pub left: Vec<usize>,
+    pub center: Vec<usize>,
+    pub right: Vec<usize>,
+}
+
+pub struct Config {
+    pub bar: Bar,
+    pub layout: Layout,
+    pub modules: Vec<Module>,
+}
+
+impl Config {
+    pub fn from_conf(conf: &Conf, palette: &Palette, diag: &mut Diagnostics) -> Self {
+        let mut r = Reader::new(conf, palette, diag);
+        let b = "bar";
+        let bar = Bar {
+            position: r.choice(b, "position", &[("top", Position::Top), ("bottom", Position::Bottom)], Position::Top),
+            layer: r.choice(
+                b,
+                "layer",
+                &[("top", LayerKind::Top), ("bottom", LayerKind::Bottom), ("overlay", LayerKind::Overlay)],
+                LayerKind::Top,
+            ),
+            height: r.integer(b, "height", 12..=400, 32) as u32,
+            margin: r.padding(b, "margin", [0.0, 0.0]),
+            exclusive: r.boolean(b, "exclusive", true),
+            outputs: conf.get(b, "outputs").map(value::list).unwrap_or_default(),
+            background: r.color(b, "background", rime_core::Color::BLACK).into(),
+            foreground: r.color(b, "foreground", rime_core::Color::WHITE).into(),
+            border: r.color(b, "border", rime_core::Color::BLACK).into(),
+            border_width: r.length(b, "border-width", 0.0),
+            radius: r.length(b, "radius", 0.0),
+            padding: r.padding(b, "padding", [0.0, 8.0]),
+            spacing: r.length(b, "spacing", 8.0),
+            font: iced_ext::font(conf.get(b, "font")),
+            font_size: r.length(b, "font-size", 13.0).max(6.0),
+        };
+
+        let mut modules: Vec<Module> = Vec::new();
+        let mut names: Vec<String> = Vec::new();
+        let mut layout = Layout::default();
+        for (part, target) in [("left", &mut layout.left), ("center", &mut layout.center), ("right", &mut layout.right)] {
+            let origin = conf.entry("layout", part).map(|e| e.origin.to_string()).unwrap_or_default();
+            for name in conf.get("layout", part).map(value::list).unwrap_or_default() {
+                let name = name.to_ascii_lowercase();
+                if let Some(i) = names.iter().position(|n| *n == name) {
+                    target.push(i); // o mesmo módulo em dois lugares: mesma instância
+                    continue;
+                }
+                match build_module(&mut r, &name, &bar) {
+                    Some(module) => {
+                        names.push(name);
+                        modules.push(module);
+                        target.push(modules.len() - 1);
+                    }
+                    None => r.diag.warn(format!(
+                        "{origin}: módulo desconhecido em [layout] {part}: {name} (crie [module.{name}] com `type =` um de: {})",
+                        modules::TYPES.iter().map(|(t, _)| *t).collect::<Vec<_>>().join(", ")
+                    )),
+                }
+            }
+        }
+        validate_module_sections(conf, r.diag);
+        Self { bar, layout, modules }
+    }
+}
+
+/// Tipo do módulo da seção `[module.NAME]`: a chave `type`, ou o próprio nome.
+fn kind_of(conf: &Conf, section: &str, name: &str) -> String {
+    conf.get(section, "type").map(str::trim).filter(|t| !t.is_empty()).unwrap_or(name).to_ascii_lowercase()
+}
+
+fn build_module(r: &mut Reader, name: &str, bar: &Bar) -> Option<Module> {
+    let section = format!("module.{name}");
+    let kind = kind_of(r.conf, &section, name);
+    modules::keys_of(&kind)?;
+    let common = Common::from_conf(r, &section, bar.foreground, bar.font_size);
+    Module::build(&kind, r, &section, common)
+}
+
+/// Avisa sobre tipos desconhecidos e chaves que o tipo do módulo não aceita.
+fn validate_module_sections(conf: &Conf, diag: &mut Diagnostics) {
+    for section in conf.sections() {
+        let Some(name) = section.name.strip_prefix("module.") else { continue };
+        if name == "*" {
+            continue;
+        }
+        let kind = kind_of(conf, &section.name, name);
+        let Some(keys) = modules::keys_of(&kind) else {
+            if let Some(e) = section.entries.first() {
+                diag.warn(format!("{}: [{}]: tipo de módulo desconhecido: {kind}", e.origin, section.name));
+            }
+            continue;
+        };
+        for e in &section.entries {
+            if !modules::COMMON_KEYS.contains(&e.key.as_str()) && !keys.contains(&e.key.as_str()) {
+                diag.warn(format!(
+                    "{}: chave desconhecida em [{}] (módulo {kind}): {}",
+                    e.origin, section.name, e.key
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(user: &str) -> (Config, Diagnostics) {
+        let mut diag = Diagnostics::new("rime-bar");
+        let mut conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut diag);
+        let user = Conf::parse(user, "user.conf", &mut diag);
+        user.warn_unknown_against(&conf, &mut diag);
+        conf.merge(user);
+        let colors = Conf::parse(rime_core::colors::DEFAULT_COLORS, "cores", &mut diag);
+        let palette = Palette::from_conf(&colors, &mut diag);
+        let config = Config::from_conf(&conf, &palette, &mut diag);
+        (config, diag)
+    }
+
+    #[test]
+    fn defaults_are_clean() {
+        let (config, diag) = load("");
+        assert!(diag.is_empty(), "{:?}", diag.messages());
+        assert_eq!(config.modules.len(), 3);
+        assert_eq!((config.layout.left.len(), config.layout.center.len(), config.layout.right.len()), (1, 1, 1));
+    }
+
+    #[test]
+    fn instances_and_validation() {
+        let (config, diag) = load(
+            "[layout]\nright = utc, clock, nada\n\
+             [module.utc]\ntype = clock\nformat = \"%H:%M\"\nlabel = x\n\
+             [module.coisa]\ntype = foo\nx = 1\n",
+        );
+        // workspaces, clock (center), utc; "clock" em right reaproveita a instância.
+        assert_eq!(config.modules.len(), 3);
+        assert_eq!(config.layout.right, vec![2, 1]);
+        let msgs = diag.messages().join("\n");
+        assert!(msgs.contains("módulo desconhecido em [layout] right: nada"), "{msgs}");
+        assert!(msgs.contains("chave desconhecida em [module.utc] (módulo clock): label"), "{msgs}");
+        assert!(msgs.contains("tipo de módulo desconhecido: foo"), "{msgs}");
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "rime-notify"
+description = "Servidor de notificações (org.freedesktop.Notifications) com popups em layer-shell"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rime-core = { workspace = true, features = ["iced"] }
+iced = { workspace = true, features = ["advanced"] }
+# Sem detecção de tema claro/escuro (consulta o portal): as cores vêm do colors.conf.
+iced_layershell = { version = "0.19", default-features = false }
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Para os comandos de controle (--toggle-center, --clear-history), fora do iced.
+tokio = { version = "1", features = ["rt"] }

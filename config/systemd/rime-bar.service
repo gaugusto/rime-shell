@@ -1,0 +1,10 @@
+[Unit]
+Description=rime-bar: barra do rime-shell para o niri
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/rime-bar
+Restart=on-failure
+RestartSec=2

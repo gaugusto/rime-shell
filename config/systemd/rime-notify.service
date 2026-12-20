@@ -1,0 +1,12 @@
+[Unit]
+Description=rime-notify: servidor de notificações do rime-shell
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/rime-notify
+Restart=on-failure
+RestartSec=2
+Type=dbus
+BusName=org.freedesktop.Notifications

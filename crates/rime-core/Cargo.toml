@@ -1,0 +1,14 @@
+[package]
+name = "rime-core"
+description = "Base compartilhada do rime-shell: arquivos .conf, caminhos XDG e paleta de cores única"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Conversões para tipos do iced (cores). O rime-idle não usa iced.
+iced = ["dep:iced"]
+
+[dependencies]
+iced = { workspace = true, optional = true }

@@ -1,0 +1,138 @@
+//! Módulos da barra.
+//!
+//! Para criar um módulo novo:
+//! 1. um arquivo `modules/NOME.rs` com o estado, `Message`, `KEYS` (chaves próprias do
+//!    `.conf`), `from_conf`, `update`, `view` e, se precisar, `subscription`;
+//! 2. uma variante em [`Module`] e em [`ModuleMessage`], e uma linha em [`TYPES`] e em
+//!    cada `match` deste arquivo;
+//! 3. uma seção `[module.NOME]` com as opções padrão em `rime-bar.conf`.
+//!
+//! Tudo o que for comum (cores, espaçamento, fonte) fica em [`Common`] e é aplicado pela
+//! barra em volta de cada módulo; o módulo só desenha o próprio conteúdo.
+
+pub mod clock;
+pub mod notifications;
+pub mod workspaces;
+
+use iced::widget::container;
+use iced::{Border, Color, Element, Font, Subscription, Task};
+use rime_core::reader::Reader;
+
+use crate::niri;
+
+/// Tipos de módulo conhecidos e as chaves próprias de cada um.
+pub const TYPES: &[(&str, &[&str])] = &[
+    ("clock", clock::KEYS),
+    ("notifications", notifications::KEYS),
+    ("workspaces", workspaces::KEYS),
+];
+
+/// Chaves que todo módulo aceita.
+pub const COMMON_KEYS: &[&str] = &["type", "foreground", "background", "padding", "radius", "font-size"];
+
+/// O que o módulo recebe da barra para desenhar.
+pub struct Context<'a> {
+    /// Monitor da barra que está sendo desenhada (ex.: `DP-1`).
+    pub output: &'a str,
+    pub niri: &'a niri::State,
+    pub font: Font,
+}
+
+/// Aparência comum a todos os módulos.
+#[derive(Debug, Clone, Copy)]
+pub struct Common {
+    pub foreground: Color,
+    pub background: Option<Color>,
+    pub padding: [f32; 2],
+    pub radius: f32,
+    pub font_size: f32,
+}
+
+impl Common {
+    pub fn from_conf(r: &mut Reader, section: &str, bar_foreground: Color, bar_font_size: f32) -> Self {
+        Self {
+            foreground: r.color_opt(section, "foreground").map(Into::into).unwrap_or(bar_foreground),
+            background: r.color_opt(section, "background").map(Into::into),
+            padding: r.padding(section, "padding", [0.0, 0.0]),
+            radius: r.length(section, "radius", 0.0),
+            font_size: r.length_opt(section, "font-size").unwrap_or(bar_font_size).max(6.0),
+        }
+    }
+
+    /// Envolve o conteúdo do módulo com o fundo e o espaçamento comuns.
+    pub fn wrap<'a, M: 'a>(&self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
+        let (background, radius) = (self.background, self.radius);
+        container(content)
+            .padding(self.padding)
+            .center_y(iced::Length::Fill)
+            .style(move |_| container::Style {
+                background: background.map(Into::into),
+                border: Border { radius: radius.into(), ..Border::default() },
+                ..container::Style::default()
+            })
+            .into()
+    }
+}
+
+pub enum Module {
+    Clock(clock::Clock),
+    Notifications(notifications::Notifications),
+    Workspaces(workspaces::Workspaces),
+}
+
+#[derive(Debug, Clone)]
+pub enum ModuleMessage {
+    Clock(clock::Message),
+    Notifications(notifications::Message),
+    Workspaces(workspaces::Message),
+}
+
+impl Module {
+    /// Cria o módulo do tipo `kind` a partir da seção `section` do `.conf`.
+    pub fn build(kind: &str, r: &mut Reader, section: &str, common: Common) -> Option<Self> {
+        Some(match kind {
+            "clock" => Module::Clock(clock::Clock::from_conf(r, section, common)),
+            "notifications" => {
+                Module::Notifications(notifications::Notifications::from_conf(r, section, common))
+            }
+            "workspaces" => Module::Workspaces(workspaces::Workspaces::from_conf(r, section, common)),
+            _ => return None,
+        })
+    }
+
+    pub fn update(&mut self, message: ModuleMessage, niri: &niri::State) -> Task<ModuleMessage> {
+        match (self, message) {
+            (Module::Clock(m), ModuleMessage::Clock(msg)) => m.update(msg).map(ModuleMessage::Clock),
+            (Module::Notifications(m), ModuleMessage::Notifications(msg)) => {
+                m.update(msg).map(ModuleMessage::Notifications)
+            }
+            (Module::Workspaces(m), ModuleMessage::Workspaces(msg)) => {
+                m.update(msg, niri).map(ModuleMessage::Workspaces)
+            }
+            _ => Task::none(),
+        }
+    }
+
+    pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, ModuleMessage> {
+        match self {
+            Module::Clock(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Clock)),
+            Module::Notifications(m) => {
+                m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Notifications))
+            }
+            Module::Workspaces(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Workspaces)),
+        }
+    }
+
+    pub fn subscription(&self) -> Subscription<ModuleMessage> {
+        match self {
+            Module::Clock(m) => m.subscription().map(ModuleMessage::Clock),
+            Module::Notifications(m) => m.subscription().map(ModuleMessage::Notifications),
+            Module::Workspaces(_) => Subscription::none(),
+        }
+    }
+}
+
+/// Chaves próprias de um tipo de módulo.
+pub fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
+    TYPES.iter().find(|(name, _)| *name == kind).map(|(_, keys)| *keys)
+}

@@ -1,0 +1,325 @@
+//! Uma superfície na camada de fundo (layer-shell `background`) em cada monitor.
+//!
+//! As imagens são decodificadas numa thread; até a nova ficar pronta, o monitor continua
+//! com a anterior (sem piscar a cor de fundo). Monitores com a mesma imagem compartilham
+//! a decodificação.
+//!
+//! O iced também envia imagens grandes à GPU em segundo plano e não as desenha até lá.
+//! Por isso, por alguns segundos depois da troca, a imagem anterior continua desenhada
+//! por baixo da nova.
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::time::{Duration, Instant, SystemTime};
+
+use iced::widget::image::Handle;
+use iced::widget::{Space, container, image, stack};
+use iced::{Element, Length, Subscription, Task};
+use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
+use iced_layershell::to_layer_message;
+
+use crate::config::Config;
+use crate::niri;
+use crate::source::Source;
+
+/// De quanto em quanto tempo o `.conf` e o `colors.conf` são conferidos.
+const WATCH: Duration = Duration::from_secs(2);
+
+/// Quanto tempo a imagem anterior fica por baixo da nova (envio à GPU em andamento).
+const OVERLAP: Duration = Duration::from_secs(3);
+
+/// Imagem na tela de um monitor.
+struct Shown {
+    current: Handle,
+    /// A anterior, desenhada por baixo até `since + OVERLAP`.
+    previous: Option<Handle>,
+    since: Instant,
+}
+
+#[to_layer_message(multi)]
+#[derive(Debug, Clone)]
+pub enum Message {
+    Niri(niri::Event),
+    /// Confere se é hora de trocar a imagem das pastas.
+    Rotate,
+    /// Confere se a configuração mudou no disco.
+    CheckConfig,
+    /// Imagem decodificada (ou o erro).
+    Decoded(PathBuf, Result<Handle, String>),
+}
+
+struct Surface {
+    output: String,
+    id: IcedId,
+}
+
+pub struct App {
+    config: Config,
+    /// `--config`, se usado (senão o arquivo padrão do programa).
+    custom: Option<PathBuf>,
+    stamps: Vec<Option<SystemTime>>,
+    outputs: Vec<String>,
+    surfaces: Vec<Surface>,
+    sources: HashMap<String, Source>,
+    /// Imagem na tela de cada monitor.
+    shown: HashMap<String, Shown>,
+    /// Imagens decodificadas que algum monitor usa.
+    images: HashMap<PathBuf, Handle>,
+    /// Em decodificação.
+    pending: HashSet<PathBuf>,
+    last_error: Option<String>,
+}
+
+impl App {
+    pub fn new(config: Config, custom: Option<PathBuf>) -> Self {
+        let mut app = Self {
+            config,
+            stamps: Vec::new(),
+            custom,
+            outputs: Vec::new(),
+            surfaces: Vec::new(),
+            sources: HashMap::new(),
+            shown: HashMap::new(),
+            images: HashMap::new(),
+            pending: HashSet::new(),
+            last_error: None,
+        };
+        app.stamps = app.read_stamps();
+        app
+    }
+
+    pub fn namespace() -> String {
+        crate::PROGRAM.to_string()
+    }
+
+    fn watched(&self) -> Vec<PathBuf> {
+        let program = self.custom.clone().or_else(|| rime_core::paths::program_conf(crate::PROGRAM));
+        [program, rime_core::paths::colors_conf()].into_iter().flatten().collect()
+    }
+
+    fn read_stamps(&self) -> Vec<Option<SystemTime>> {
+        self.watched().iter().map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).collect()
+    }
+
+    pub fn subscription(&self) -> Subscription<Message> {
+        let mut subs = vec![
+            Subscription::run(niri::events).map(Message::Niri),
+            iced::time::every(WATCH).map(|_| Message::CheckConfig),
+        ];
+        if self.sources.values().any(|s| s.len() > 1) || self.shown.values().any(|s| s.previous.is_some()) {
+            subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Rotate));
+        }
+        Subscription::batch(subs)
+    }
+
+    pub fn update(&mut self, message: Message) -> Task<Message> {
+        match message {
+            Message::Niri(niri::Event::Outputs(outputs)) => {
+                if self.last_error.take().is_some() {
+                    eprintln!("{}: conectado ao niri", crate::PROGRAM);
+                }
+                self.outputs = outputs;
+                let surfaces = self.sync();
+                Task::batch([surfaces, self.request_images()])
+            }
+            Message::Niri(niri::Event::Disconnected(error)) => {
+                if self.last_error.as_ref() != Some(&error) {
+                    eprintln!("{}: {error}; tentando de novo…", crate::PROGRAM);
+                    self.last_error = Some(error);
+                }
+                Task::none()
+            }
+            Message::Rotate => {
+                for shown in self.shown.values_mut() {
+                    if shown.previous.is_some() && shown.since.elapsed() >= OVERLAP {
+                        shown.previous = None;
+                    }
+                }
+                let mut changed = false;
+                for (output, source) in self.sources.iter_mut() {
+                    changed |= source.tick(self.config.look(output));
+                }
+                if changed { self.request_images() } else { Task::none() }
+            }
+            Message::CheckConfig => {
+                let stamps = self.read_stamps();
+                if stamps != self.stamps {
+                    self.stamps = stamps;
+                    if self.reload() {
+                        return self.request_images();
+                    }
+                }
+                Task::none()
+            }
+            Message::Decoded(path, result) => {
+                self.pending.remove(&path);
+                match result {
+                    Ok(handle) => {
+                        self.images.insert(path, handle);
+                        self.apply_images();
+                    }
+                    Err(e) => eprintln!("{}: não foi possível abrir {}: {e}", crate::PROGRAM, path.display()),
+                }
+                Task::none()
+            }
+            // Mensagens de controle das superfícies são tratadas pelo iced_layershell.
+            _ => Task::none(),
+        }
+    }
+
+    /// Relê a configuração do disco e recomeça as imagens dos monitores. Devolve se mudou.
+    fn reload(&mut self) -> bool {
+        let mut loaded = rime_core::load(crate::PROGRAM, crate::DEFAULT_CONF, self.custom.as_deref());
+        let config = Config::from_conf(&loaded.conf, &loaded.palette, &mut loaded.diagnostics);
+        loaded.diagnostics.flush();
+        if config != self.config {
+            eprintln!("{}: configuração relida", crate::PROGRAM);
+            self.config = config;
+            self.sources.clear();
+            self.ensure_sources();
+            return true;
+        }
+        false
+    }
+
+    /// Mostra as imagens já decodificadas e pede as que faltam.
+    fn request_images(&mut self) -> Task<Message> {
+        self.apply_images();
+        let wanted: HashSet<PathBuf> = self.sources.values().filter_map(|s| s.current().map(PathBuf::from)).collect();
+        let mut tasks = Vec::new();
+        for path in wanted {
+            if self.images.contains_key(&path) || !self.pending.insert(path.clone()) {
+                continue;
+            }
+            tasks.push(Task::perform(decode(path.clone()), move |r| Message::Decoded(path.clone(), r)));
+        }
+        Task::batch(tasks)
+    }
+
+    /// Põe em cada monitor a sua imagem, se já estiver decodificada, e descarta as que
+    /// nenhum monitor usa mais.
+    fn apply_images(&mut self) {
+        for (output, source) in &self.sources {
+            match source.current() {
+                Some(path) => {
+                    if let Some(handle) = self.images.get(path) {
+                        match self.shown.get_mut(output) {
+                            Some(shown) if shown.current.id() == handle.id() => {}
+                            Some(shown) => {
+                                let old = std::mem::replace(&mut shown.current, handle.clone());
+                                shown.previous = Some(old);
+                                shown.since = Instant::now();
+                            }
+                            None => {
+                                let shown = Shown { current: handle.clone(), previous: None, since: Instant::now() };
+                                self.shown.insert(output.clone(), shown);
+                            }
+                        }
+                    }
+                }
+                None => {
+                    self.shown.remove(output);
+                }
+            }
+        }
+        self.shown.retain(|o, _| self.sources.contains_key(o));
+        let current: HashSet<&std::path::Path> = self.sources.values().filter_map(Source::current).collect();
+        self.images.retain(|p, _| current.contains(p.as_path()));
+    }
+
+    fn ensure_sources(&mut self) {
+        for output in &self.outputs {
+            if !self.sources.contains_key(output) {
+                let look = self.config.look(output);
+                let source = Source::new(look);
+                if let Some(path) = &look.image
+                    && source.len() == 0
+                {
+                    eprintln!("{}: nenhuma imagem em {} (monitor {output})", crate::PROGRAM, path.display());
+                }
+                self.sources.insert(output.clone(), source);
+            }
+        }
+        self.sources.retain(|o, _| self.outputs.contains(o));
+    }
+
+    /// Cria superfícies para monitores novos e remove as de monitores que sumiram.
+    fn sync(&mut self) -> Task<Message> {
+        self.ensure_sources();
+        let mut tasks = Vec::new();
+        self.surfaces.retain(|s| {
+            let keep = self.outputs.contains(&s.output);
+            if !keep {
+                tasks.push(Task::done(Message::RemoveWindow(s.id)));
+            }
+            keep
+        });
+        for output in &self.outputs {
+            if self.surfaces.iter().any(|s| &s.output == output) {
+                continue;
+            }
+            let id = IcedId::unique();
+            tasks.push(Task::done(Message::NewLayerShell { settings: layer_settings(output), id }));
+            self.surfaces.push(Surface { output: output.clone(), id });
+        }
+        Task::batch(tasks)
+    }
+
+    pub fn view(&self, window: IcedId) -> Element<'_, Message> {
+        let Some(surface) = self.surfaces.iter().find(|s| s.id == window) else {
+            return Space::new().into();
+        };
+        let look = self.config.look(&surface.output);
+        let fit = look.mode.content_fit();
+        let picture = |h: &Handle| image(h.clone()).content_fit(fit).width(Length::Fill).height(Length::Fill);
+        let content: Element<'_, Message> = match self.shown.get(&surface.output) {
+            Some(Shown { current, previous: Some(previous), .. }) => {
+                stack![picture(previous), picture(current)].width(Length::Fill).height(Length::Fill).into()
+            }
+            Some(Shown { current, .. }) => picture(current).into(),
+            None => Space::new().into(),
+        };
+        let color = look.color;
+        container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .center(Length::Fill)
+            .style(move |_| container::Style { background: Some(color.into()), ..container::Style::default() })
+            .into()
+    }
+}
+
+/// Decodifica numa thread (imagens grandes levam tempo, sobretudo sem `--release`).
+async fn decode(path: PathBuf) -> Result<Handle, String> {
+    let (tx, rx) = iced::futures::channel::oneshot::channel();
+    std::thread::spawn(move || {
+        let result = ::image::ImageReader::open(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.with_guessed_format().map_err(|e| e.to_string()))
+            .and_then(|r| r.decode().map_err(|e| e.to_string()))
+            .map(|img| {
+                let rgba = img.into_rgba8();
+                let (w, h) = rgba.dimensions();
+                Handle::from_rgba(w, h, rgba.into_raw())
+            });
+        let _ = tx.send(result);
+    });
+    rx.await.unwrap_or_else(|_| Err("a decodificação foi interrompida".into()))
+}
+
+fn layer_settings(output: &str) -> NewLayerShellSettings {
+    NewLayerShellSettings {
+        size: Some((0, 0)),
+        layer: Layer::Background,
+        anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+        // -1: ignora as zonas reservadas (barra): o fundo cobre a tela inteira. Também é o
+        // que o niri exige para `place-within-backdrop` (fundo atrás da visão geral).
+        exclusive_zone: Some(-1),
+        margin: None,
+        keyboard_interactivity: KeyboardInteractivity::None,
+        output_option: OutputOption::OutputName(output.to_string()),
+        // Cliques e rolagem passam direto: o fundo não captura nada.
+        events_transparent: true,
+        namespace: Some(crate::PROGRAM.to_string()),
+    }
+}

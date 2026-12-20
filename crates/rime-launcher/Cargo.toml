@@ -1,0 +1,13 @@
+[package]
+name = "rime-launcher"
+description = "Launcher de aplicativos do rime-shell, com modo dmenu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rime-core = { workspace = true, features = ["iced"] }
+iced = { workspace = true }
+# Superfície layer-shell em tela cheia: escurece a tela atrás do painel.
+iced_layershell = { version = "0.19", default-features = false }
+nucleo-matcher = { workspace = true }

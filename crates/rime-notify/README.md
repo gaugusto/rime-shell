@@ -1,0 +1,87 @@
+# rime-notify
+
+Servidor de notificações do rime-shell: implementa `org.freedesktop.Notifications`
+(especificação 1.2) no D-Bus da sessão e mostra cada notificação num popup em layer-shell,
+empilhados no canto escolhido. Veja `rime-notify --help` e o `.conf` padrão em
+[`rime-notify.conf`](rime-notify.conf) (`rime-notify --print-default`).
+
+- Ícone do app (tema GTK), imagem enviada pelo app (`image-data`, `image-path`) ou nenhum.
+- Corpo com marcação simples: `<b>`, `<i>`, `<a>`, etc. são removidos, `<br>` vira quebra de
+  linha. Resumo e corpo são cortados em `max-summary-lines`/`max-body-lines`.
+- Urgência baixa, normal ou crítica, cada uma com tempo de expiração e cores próprias
+  (por padrão, a crítica só fecha com clique).
+- Botões de ação; a ação `default` roda no clique esquerdo. Notificações `resident`
+  continuam abertas depois da ação.
+- Substituição: pelo `replaces_id` ou pela tag `x-canonical-private-synchronous` /
+  `x-dunst-stack-tag` do mesmo app (útil para volume e brilho).
+- Mostra no máximo `max-visible` popups; o resto fica numa fila.
+- Passar o mouse pausa a expiração; clique direito ou do meio fecha.
+- Central de notificações com o histórico e "não perturbe" (veja abaixo).
+
+## Central de notificações
+
+Um painel do lado de `position` (seção `[center]` do `.conf`) com as últimas
+notificações recebidas (`history = 100`), da mais nova para a mais antiga, com a hora
+("agora", "há 5 min", "14:32", "ontem 09:10"). O histórico fica só na memória.
+
+```sh
+rime-notify --toggle-center   # abre ou fecha
+rime-notify --open-center
+rime-notify --close-center
+rime-notify --clear-history   # limpa o histórico e fecha todas as notificações
+```
+
+Um atalho no niri (`binds { … }`):
+
+```kdl
+Mod+N { spawn "rime-notify" "--toggle-center"; }
+```
+
+- Clique num item: executa a ação padrão do app, se a notificação ainda estiver ativa,
+  e fecha a central. × remove o item. "Limpar tudo" esvazia a lista.
+- Esc ou um clique fora do painel fecha. A barra continua visível e clicável.
+- Com a central aberta, as notificações novas entram direto na lista, sem popup. Ao
+  abrir, os popups na tela passam para a central e continuam ativos para o app até
+  serem removidos, limpos ou fechados por ele.
+- Notificações com o hint `transient` não entram no histórico.
+- Os comandos usam a interface `org.rimeshell.Notifications` em
+  `/org/rimeshell/Notifications` (métodos `ToggleCenter`, `OpenCenter`, `CloseCenter`,
+  `ClearHistory`, `ToggleDnd`, `EnableDnd`, `DisableDnd` e `Status`, que devolve a
+  quantidade, se a central está aberta e se o "não perturbe" está ligado). O sinal
+  `Changed(u32 quantidade, bool aberta, bool não_perturbe)` avisa quando algo disso
+  muda, para um indicador na barra, por exemplo.
+
+## Não perturbe
+
+Com o "não perturbe" ligado, as notificações novas não aparecem como popup: entram
+direto na central, como se ela estivesse aberta. As de urgência crítica aparecem mesmo
+assim (`dnd-critical = true` em `[general]`; `false` silencia todas). As `transient`
+(volume, brilho…) são descartadas. Os popups que já estavam na tela continuam até
+expirar.
+
+```sh
+rime-notify --toggle-dnd    # liga ou desliga
+rime-notify --dnd-on
+rime-notify --dnd-off
+```
+
+Também pelo botão "Não perturbe" no topo da central (destacado com as cores
+`dnd-background`/`dnd-foreground` de `[center]` quando ligado) e pelo clique do meio no
+módulo `notifications` da rime-bar, onde o sino aparece cortado. O estado fica em
+`~/.local/state/rime-notify/dnd` e continua valendo depois de reiniciar.
+
+## Uso
+
+Só um programa pode ser o servidor de notificações por vez. Desative as notificações de
+outro shell (DMS, mako, dunst…) e inicie o rime-notify com a sessão, pela unidade do
+systemd `rime-notify.service` (veja [Iniciar com a sessão](../../README.md#iniciar-com-a-sessão)).
+
+`--replace` toma o lugar do servidor atual, se ele permitir substituição.
+
+## Detalhes
+
+- Renderiza com wgpu (GPU). Não use `ICED_BACKEND=tiny-skia`: no Wayland ele apresenta
+  sem canal alfa e os cantos arredondados ficam com fundo preto. O congelamento de popups
+  que aparecia com o wgpu foi corrigido no iced_layershell (veja `vendor/README.md`).
+- Para testar sem mexer no servidor atual, use um D-Bus de sessão separado:
+  `dbus-run-session -- sh -c 'rime-notify & sleep 1; notify-send Olá Mundo; sleep 6'`.

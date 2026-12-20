@@ -1,0 +1,13 @@
+[Unit]
+Description=rime-idle: inatividade do rime-shell (bloqueio e monitores)
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/rime-idle
+Restart=on-failure
+RestartSec=2
+# A tela de bloqueio (rime-lock --daemonize) nasce dentro desta unidade: com
+# KillMode=process ela sobrevive se o rime-idle for reiniciado ou parado.
+KillMode=process
