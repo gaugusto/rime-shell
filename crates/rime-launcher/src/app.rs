@@ -81,13 +81,9 @@ pub fn window_size(cfg: &Config, style: &Style) -> Size {
     Size::new(w.width, height)
 }
 
-/// Fonte padrão definida pelo tema (`window { font-family }`).
+/// Fonte padrão definida pelo tema (`[window] font`; vazio = sans-serif do fontconfig).
 pub fn base_font(style: &Style) -> Font {
-    match &style.window.font_family {
-        // O iced precisa de um nome `'static`; o tema vive o processo todo.
-        Some(name) => Font::with_name(Box::leak(name.clone().into_boxed_str())),
-        None => Font::DEFAULT,
-    }
+    rime_core::iced_ext::font(style.window.font_family.as_deref())
 }
 
 fn to_border(b: style::Border, radius: f32) -> Border {

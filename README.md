@@ -44,6 +44,7 @@ Regras comuns:
 
 - **Cores num lugar só.** Os `.conf` dos programas não aceitam cores literais: só nomes da paleta (`background = surface`). Trocar o tema de todo o conjunto é editar o `colors.conf`. Para uma cor nova, acrescente-a à paleta (`purple = #9d7cd8`) e use o nome.
 - **Camadas.** O padrão embutido vale primeiro e o arquivo do usuário por cima, então basta escrever o que muda. Um valor inválido gera aviso e o padrão é mantido.
+- **Fonte.** Com `font = ""` (o padrão), os programas usam a família que o fontconfig escolhe para "sans-serif" (a mesma de `fc-match sans-serif`).
 - **Primeira execução.** Os arquivos que não existirem são criados com o conteúdo padrão, comentado.
 - **Avisos.** Seções ou chaves desconhecidas e valores inválidos aparecem na saída de erro com `arquivo:linha`.
 

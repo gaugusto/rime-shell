@@ -10,6 +10,8 @@
 pub mod cli;
 pub mod colors;
 pub mod conf;
+#[cfg(feature = "iced")]
+pub mod fontconfig;
 pub mod icons;
 #[cfg(feature = "iced")]
 pub mod iced_ext;
