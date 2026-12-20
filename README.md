@@ -8,7 +8,7 @@ Conjunto de programas para o desktop Wayland (pensado para o [niri](https://gith
 | `rime-notify` | Servidor de notificações (`org.freedesktop.Notifications`) | ✅ pronto, com central de notificações |
 | `rime-lock` | Bloqueio de tela com senha (ext-session-lock-v1 + PAM) | ✅ pronto |
 | `rime-idle` | Executa comandos após um tempo sem uso (ext-idle-notify-v1) | ✅ pronto |
-| `rime-bar` | Barra modular para o niri | ✅ módulos: workspaces, relógio, notificações |
+| `rime-bar` | Barra modular para o niri | ✅ módulos: workspaces, relógio, notificações, temas |
 | `rime-bg` | Plano de fundo: imagem ou pasta de imagens em cada monitor | ✅ pronto |
 
 ## Estrutura
@@ -16,7 +16,8 @@ Conjunto de programas para o desktop Wayland (pensado para o [niri](https://gith
 ```
 rime-shell/
 ├── Cargo.toml                 workspace (versões e dependências compartilhadas)
-├── config/colors.conf         paleta padrão (Tokyo Night), embutida em todos os programas
+├── config/colors.conf         modelo dos ajustes de cores do usuário (comentado)
+├── config/themes/             temas embutidos: tokyonight-storm, catppuccin-mocha
 ├── config/systemd/            unidades do systemd do usuário (rime-notify, rime-bar, rime-idle, rime-bg)
 └── crates/
     ├── rime-core/             biblioteca comum: formato .conf, caminhos XDG, paleta, CLI
@@ -37,12 +38,14 @@ Cada programa embute o seu `.conf` padrão (`crates/<programa>/<programa>.conf`)
 
 | Arquivo | Conteúdo |
 |---|---|
-| `~/.config/rime-shell/colors.conf` | **Todas as cores**, compartilhadas por todos os programas |
+| `~/.config/rime-shell/themes/NOME.conf` | **Temas de cores**: um arquivo por tema (criados na primeira execução: `tokyonight-storm`, `catppuccin-mocha`) |
+| `~/.local/state/rime-shell/theme` | Nome do tema selecionado (uma linha, sem `.conf`) |
+| `~/.config/rime-shell/colors.conf` | **Ajustes** de cores do usuário, por cima do tema, compartilhados por todos os programas |
 | `~/.config/<programa>/<programa>.conf` | Opções de cada programa (tamanhos, fontes, comportamento) |
 
 Regras comuns:
 
-- **Cores num lugar só.** Os `.conf` dos programas não aceitam cores literais: só nomes da paleta (`background = surface`). Trocar o tema de todo o conjunto é editar o `colors.conf`. Para uma cor nova, acrescente-a à paleta (`purple = #9d7cd8`) e use o nome.
+- **Cores num lugar só.** Os `.conf` dos programas não aceitam cores literais: só nomes da paleta (`background = surface`). Trocar o tema de todo o conjunto é trocar o tema selecionado; ajustes finos vão no `colors.conf`. Para uma cor nova, acrescente-a à paleta (`purple = #9d7cd8`) e use o nome.
 - **Camadas.** O padrão embutido vale primeiro e o arquivo do usuário por cima, então basta escrever o que muda. Um valor inválido gera aviso e o padrão é mantido.
 - **Fonte.** Com `font = ""` (o padrão), os programas usam a família que o fontconfig escolhe para "sans-serif" (a mesma de `fc-match sans-serif`).
 - **Primeira execução.** Os arquivos que não existirem são criados com o conteúdo padrão, comentado.
@@ -61,9 +64,19 @@ texto = "com # dentro" # aspas são opcionais e removidas
 
 Valores comuns: tamanhos em pixels (`12` ou `12px`), `padding` com um ou dois valores (vertical horizontal), booleanos (`true`/`false`), durações (`500ms`, `30s`, `5m`, `1h30m`), listas separadas por vírgula.
 
-### Paleta padrão
+### Temas de cores
 
-`background`, `surface`, `surface-alt`, `selection`, `overlay`, `foreground`, `foreground-dim`, `muted`, `subtle`, `border`, `border-focus`, `accent`, `accent-alt`, `info`, `success`, `warning`, `error`. Uma cor pode apontar para outra (`border-focus = accent`).
+A paleta é montada em três camadas, da menor para a maior prioridade:
+
+1. **padrão embutido**: o tema `tokyonight-storm` do binário;
+2. **tema selecionado**: `~/.config/rime-shell/themes/NOME.conf`;
+3. **ajustes**: `~/.config/rime-shell/colors.conf`, que sobrepõe o tema.
+
+Um tema é um `.conf` com a seção `[colors]`. Os temas embutidos são gravados em `themes/` na primeira execução (um arquivo que já existe nunca é alterado); para criar outro, copie um deles e ajuste as cores. O tema selecionado fica em `~/.local/state/rime-shell/theme`. Sem seleção, vale `tokyonight-storm`; se o selecionado não existir, aparece um aviso e vale o padrão.
+
+Nomes de cores de todo tema: `background`, `surface`, `surface-alt`, `selection`, `overlay`, `foreground`, `foreground-dim`, `muted`, `subtle`, `border`, `border-focus`, `accent`, `accent-alt`, `info`, `success`, `warning`, `error`. Uma cor pode apontar para outra (`border-focus = accent`). Um nome que o tema não define usa o valor do padrão embutido.
+
+O `rime-core` oferece o aviso de mudança de tema e cores (feature `watch`, sem polling). A rime-bar, o rime-bg e o rime-notify usam esse aviso e recarregam as cores ao vivo; os demais programas leem as cores ao iniciar.
 
 ### Opções comuns de linha de comando
 
@@ -121,7 +134,7 @@ journalctl --user -u rime-idle -f           # avisos e erros
 - **rime-notify**: feito (veja [`crates/rime-notify/README.md`](crates/rime-notify/README.md)). Central de notificações com histórico e "não perturbe" feitos.
 - **rime-lock**: feito (veja [`crates/rime-lock/README.md`](crates/rime-lock/README.md)). Próximos passos: nenhum pendente.
 - **rime-idle**: feito (veja [`crates/rime-idle/README.md`](crates/rime-idle/README.md)). As etapas `[timeout.*]` do arquivo do usuário substituem as padrão.
-- **rime-bar**: feito (veja [`crates/rime-bar/README.md`](crates/rime-bar/README.md)). Módulos prontos: workspaces, relógio e notificações (contador da central). Próximos: janela ativa, áudio, rede, bateria, bandeja e comandos próprios.
+- **rime-bar**: feito (veja [`crates/rime-bar/README.md`](crates/rime-bar/README.md)). Módulos prontos: workspaces, relógio, notificações (contador da central) e temas (menu que troca o tema de cores de todo o rime-shell). Próximos: janela ativa, áudio, rede, bateria, bandeja e comandos próprios.
 - **rime-bg**: feito (veja [`crates/rime-bg/README.md`](crates/rime-bg/README.md)). Próximos passos possíveis: transição suave entre imagens e um comando para pular para a próxima imagem da pasta.
 
 ## Licença

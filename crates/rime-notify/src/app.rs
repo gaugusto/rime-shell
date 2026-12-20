@@ -18,6 +18,7 @@ use iced::{keyboard, Border, Color, Element, Length, Pixels, Size, Subscription,
 use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::to_layer_message;
 use rime_core::icons::{Icon, IconFinder};
+use rime_core::{Conf, Diagnostics, Palette};
 use zbus::Connection;
 
 use crate::dbus::{self, CloseReason, Command, Event, ServiceOptions};
@@ -57,6 +58,8 @@ pub enum Message {
     Clock,
     /// Clique no painel (não fecha a central).
     Ignore,
+    /// O tema ou o `colors.conf` mudou: reconverte as cores.
+    PaletteChanged,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +83,10 @@ struct Popup {
 
 pub struct App {
     settings: Settings,
+    /// Configuração lida na inicialização (sem a paleta), para reconverter as cores.
+    conf: Conf,
+    /// Avisos já impressos; o recarregamento só imprime os novos.
+    warned: HashSet<String>,
     options: ServiceOptions,
     conn: Option<Connection>,
     /// Visíveis, do mais perto do canto para o mais longe.
@@ -96,11 +103,13 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(settings: Settings, options: ServiceOptions) -> Self {
+    pub fn new(settings: Settings, options: ServiceOptions, conf: Conf, warned: Vec<String>) -> Self {
         let icons = settings.icons.then(IconFinder::new);
         let history = History::new(settings.center.history);
         Self {
             settings,
+            conf,
+            warned: warned.into_iter().collect(),
             options,
             conn: None,
             popups: Vec::new(),
@@ -118,7 +127,10 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        let mut subs = vec![Subscription::run_with(self.options.clone(), dbus::service).map(Message::Dbus)];
+        let mut subs = vec![
+            Subscription::run_with(self.options.clone(), dbus::service).map(Message::Dbus),
+            Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged),
+        ];
         if self.popups.iter().any(|p| p.deadline.is_some()) {
             subs.push(iced::time::every(TICK).map(Message::Tick));
         }
@@ -157,6 +169,7 @@ impl App {
                 Command::DisableDnd => self.set_dnd(false),
             },
             Message::ToggleDnd => self.set_dnd(!self.dnd),
+            Message::PaletteChanged => self.reload_palette(),
             Message::Tick(now) => {
                 let expired: Vec<u32> =
                     self.popups.iter().filter(|p| p.deadline.is_some_and(|d| d <= now)).map(|p| p.n.id).collect();
@@ -204,6 +217,21 @@ impl App {
             // Mensagens de controle das superfícies são tratadas pelo iced_layershell.
             _ => Task::none(),
         }
+    }
+
+    /// Recarrega a paleta (tema e `colors.conf`) e reconverte a aparência. Popups, central,
+    /// histórico e "não perturbe" continuam como estão; as cores novas valem na próxima
+    /// vez que cada superfície for desenhada.
+    fn reload_palette(&mut self) -> Task<Message> {
+        let mut diag = Diagnostics::new(crate::PROGRAM);
+        let palette = Palette::load(&mut diag);
+        self.settings = Settings::from_conf(&self.conf, &palette, &mut diag);
+        for m in diag.messages() {
+            if self.warned.insert(m.clone()) {
+                eprintln!("{}: {m}", crate::PROGRAM);
+            }
+        }
+        Task::none()
     }
 
     fn popup(&self, id: u32) -> Option<&Popup> {

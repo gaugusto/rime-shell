@@ -78,6 +78,13 @@ systemd `rime-notify.service` (veja [Iniciar com a sessão](../../README.md#inic
 
 `--replace` toma o lugar do servidor atual, se ele permitir substituição.
 
+## Cores
+
+As cores vêm da paleta (tema selecionado e `colors.conf`). Trocar o tema ou editar o
+`colors.conf` recarrega as cores ao vivo: popups, central e itens passam a usar as novas
+sem reiniciar. Notificações abertas, o histórico e o "não perturbe" continuam como estão.
+A configuração `.conf` é lida só na inicialização.
+
 ## Detalhes
 
 - Renderiza com wgpu (GPU). Não use `ICED_BACKEND=tiny-skia`: no Wayland ele apresenta

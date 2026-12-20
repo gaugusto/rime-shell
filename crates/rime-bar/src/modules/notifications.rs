@@ -126,6 +126,12 @@ impl Notifications {
         Task::none()
     }
 
+    /// Herda a conexão e o estado vivos de `old` (recarga das cores, sem perder o D-Bus).
+    pub fn adopt_state(&mut self, old: &Notifications) {
+        self.conn = old.conn.clone();
+        self.status = old.status;
+    }
+
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
         let State { count, open, dnd } = self.status.unwrap_or_default();
         let color = match self.status {

@@ -145,7 +145,7 @@ mod tests {
         assert!(d.is_empty(), "{:?}", d.messages());
         assert_eq!(c.default.image, None);
         assert_eq!(c.default.mode, Mode::Fill);
-        assert_eq!(c.default.color, Color::from_rgb8(0x1a, 0x1b, 0x26));
+        assert_eq!(c.default.color, Color::from_rgb8(0x24, 0x28, 0x3b)); // fundo do tema tokyonight-storm
         assert_eq!(c.default.interval, Duration::from_secs(1800));
         assert!(c.outputs.is_empty());
     }

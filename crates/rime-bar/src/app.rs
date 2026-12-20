@@ -1,12 +1,15 @@
 //! Estado da barra: uma superfície layer-shell por monitor, os módulos e o estado do niri.
 
-use iced::widget::{container, row, Row};
-use iced::{Alignment, Border, Element, Length, Subscription, Task};
+use std::collections::HashSet;
+
+use iced::widget::{container, mouse_area, row, Row, Space};
+use iced::{alignment, keyboard, Alignment, Border, Element, Length, Padding, Subscription, Task};
 use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::to_layer_message;
+use rime_core::{theme as themes, Conf, Diagnostics, Palette};
 
 use crate::config::{Config, LayerKind, Position};
-use crate::modules::{Context, ModuleMessage};
+use crate::modules::{theme, Context, Module, ModuleMessage};
 use crate::niri;
 
 #[to_layer_message(multi)]
@@ -16,6 +19,12 @@ pub enum Message {
     Module(usize, ModuleMessage),
     /// Uma superfície foi fechada pelo layershellev (o monitor sumiu).
     WindowClosed(IcedId),
+    /// As cores mudaram (tema trocado ou `colors.conf` editado): recarrega a paleta.
+    PaletteChanged,
+    /// Clique num tema do menu; `None` é clique no painel, sem ação.
+    MenuPick(Option<String>),
+    /// Fecha o menu (clique fora dele ou Esc).
+    MenuClose,
 }
 
 struct Surface {
@@ -23,17 +32,41 @@ struct Surface {
     id: IcedId,
 }
 
+/// Menu aberto por um módulo de tema: uma superfície de tela cheia (transparente) no monitor
+/// da barra clicada, com o painel desenhado perto da borda da barra.
+struct Menu {
+    id: IcedId,
+    /// Índice do módulo de tema em `Config::modules`.
+    module: usize,
+    themes: Vec<String>,
+    current: String,
+}
+
 pub struct App {
     config: Config,
+    /// `.conf` já carregado (padrão + usuário): a recarga das cores reconverte a partir dele.
+    conf: Conf,
     niri: niri::State,
     surfaces: Vec<Surface>,
     /// Último erro de conexão mostrado (para não repetir a cada nova tentativa).
     last_error: Option<String>,
+    menu: Option<Menu>,
+    /// Avisos já mostrados: a recarga das cores não repete os que continuam valendo.
+    shown_warnings: HashSet<String>,
 }
 
 impl App {
-    pub fn new(config: Config) -> Self {
-        Self { config, niri: niri::State::default(), surfaces: Vec::new(), last_error: None }
+    /// `shown` são os avisos já impressos na inicialização.
+    pub fn new(config: Config, conf: Conf, shown: HashSet<String>) -> Self {
+        Self {
+            config,
+            conf,
+            niri: niri::State::default(),
+            surfaces: Vec::new(),
+            last_error: None,
+            menu: None,
+            shown_warnings: shown,
+        }
     }
 
     pub fn namespace() -> String {
@@ -46,6 +79,17 @@ impl App {
             Subscription::run(niri::events).map(Message::Niri),
             iced::window::close_events().map(Message::WindowClosed),
         ];
+        // Cores ao vivo: o aviso vem do inotify (rime_core::watch), sem polling.
+        subs.push(Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged));
+        if self.menu.is_some() {
+            subs.push(iced::event::listen_with(|event, _status, _window| match event {
+                iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                    key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                    ..
+                }) => Some(Message::MenuClose),
+                _ => None,
+            }));
+        }
         for (i, module) in self.config.modules.iter().enumerate() {
             subs.push(module.subscription().with(i).map(|(i, m)| Message::Module(i, m)));
         }
@@ -55,6 +99,9 @@ impl App {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::WindowClosed(id) => {
+                if self.menu.as_ref().is_some_and(|m| m.id == id) {
+                    self.menu = None; // o compositor fechou o menu (monitor sumiu, por exemplo)
+                }
                 // Fechamentos pedidos pelo próprio app (RemoveWindow) já tiraram o id de
                 // `surfaces`; só o que ainda consta aqui é uma queda externa (monitor que sumiu).
                 let before = self.surfaces.len();
@@ -81,12 +128,80 @@ impl App {
                 }
                 Task::none()
             }
+            Message::Module(i, ModuleMessage::Theme(theme::Message::Open(output))) => self.toggle_menu(i, output),
             Message::Module(i, msg) => match self.config.modules.get_mut(i) {
                 Some(module) => module.update(msg, &self.niri).map(move |m| Message::Module(i, m)),
                 None => Task::none(),
             },
+            Message::PaletteChanged => {
+                self.reload_colors();
+                Task::none()
+            }
+            Message::MenuPick(None) => Task::none(),
+            Message::MenuPick(Some(name)) => {
+                if let Err(e) = themes::set_theme(&name) {
+                    eprintln!("{}: {e}", crate::PROGRAM);
+                }
+                // O aviso do inotify viria em seguida; recarregar já deixa a troca imediata.
+                self.reload_colors();
+                self.close_menu()
+            }
+            Message::MenuClose => self.close_menu(),
             // Mensagens de controle das superfícies são tratadas pelo iced_layershell.
             _ => Task::none(),
+        }
+    }
+
+    /// Refaz a paleta e a config a partir do `.conf` já lido. Os módulos mantêm o estado vivo
+    /// (conexão do rime-notify, por exemplo); só as cores e o tema atual mudam.
+    fn reload_colors(&mut self) {
+        let mut diag = Diagnostics::new(crate::PROGRAM);
+        let palette = Palette::load(&mut diag);
+        let mut config = Config::from_conf(&self.conf, &palette, &mut diag);
+        for (new, old) in config.modules.iter_mut().zip(&self.config.modules) {
+            new.adopt_state(old);
+        }
+        for message in diag.messages() {
+            if self.shown_warnings.insert(message.clone()) {
+                eprintln!("{}: {message}", crate::PROGRAM);
+            }
+        }
+        self.config = config;
+    }
+
+    /// Abre o menu de temas do módulo `module` no monitor `output`; se já houver um, fecha.
+    fn toggle_menu(&mut self, module: usize, output: String) -> Task<Message> {
+        if self.menu.is_some() {
+            return self.close_menu();
+        }
+        let Some(theme) = self.config.modules.get_mut(module).and_then(Module::as_theme_mut) else {
+            return Task::none();
+        };
+        // Relê os temas ao abrir: temas novos na pasta aparecem sem reiniciar a barra.
+        let current = themes::current_theme();
+        theme.set_current(current.clone());
+        let menu = Menu { id: IcedId::unique(), module, themes: themes::list_themes(), current };
+        let settings = NewLayerShellSettings {
+            size: Some((0, 0)),
+            layer: Layer::Overlay,
+            anchor: Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right,
+            exclusive_zone: None,
+            margin: None,
+            // OnDemand: recebe o teclado (Esc) ao ser clicado, sem roubar o foco de início.
+            keyboard_interactivity: KeyboardInteractivity::OnDemand,
+            output_option: OutputOption::OutputName(output),
+            events_transparent: false,
+            namespace: Some(crate::PROGRAM.to_string()),
+        };
+        let id = menu.id;
+        self.menu = Some(menu);
+        Task::done(Message::NewLayerShell { settings, id })
+    }
+
+    fn close_menu(&mut self) -> Task<Message> {
+        match self.menu.take() {
+            Some(menu) => Task::done(Message::RemoveWindow(menu.id)),
+            None => Task::none(),
         }
     }
 
@@ -142,6 +257,9 @@ impl App {
     }
 
     pub fn view(&self, window: IcedId) -> Element<'_, Message> {
+        if let Some(menu) = self.menu.as_ref().filter(|m| m.id == window) {
+            return self.menu_view(menu);
+        }
         let Some(surface) = self.surfaces.iter().find(|s| s.id == window) else {
             return iced::widget::Space::new().into();
         };
@@ -175,5 +293,36 @@ impl App {
                 ..container::Style::default()
             })
             .into()
+    }
+
+    /// Superfície do menu: tela cheia e transparente. O painel fica encostado na borda da
+    /// barra, do lado do módulo (esquerda, centro ou direita); clique fora do painel fecha.
+    fn menu_view(&self, menu: &Menu) -> Element<'_, Message> {
+        let Some(Module::Theme(theme)) = self.config.modules.get(menu.module) else {
+            return Space::new().into();
+        };
+        let bar = &self.config.bar;
+        let layout = &self.config.layout;
+        let (h_align, side) = if layout.left.contains(&menu.module) {
+            (alignment::Horizontal::Left, bar.margin[1] + bar.padding[1])
+        } else if layout.center.contains(&menu.module) {
+            (alignment::Horizontal::Center, 0.0)
+        } else {
+            (alignment::Horizontal::Right, bar.margin[1] + bar.padding[1])
+        };
+        // Abaixo (ou acima, na barra de baixo) da barra, com um respiro de 4 px.
+        let gap = bar.margin[0] + bar.height as f32 + 4.0;
+        let (v_align, padding) = match bar.position {
+            Position::Top => (alignment::Vertical::Top, Padding { top: gap, left: side, right: side, bottom: 0.0 }),
+            Position::Bottom => (alignment::Vertical::Bottom, Padding { bottom: gap, left: side, right: side, top: 0.0 }),
+        };
+        let panel = theme.menu(&menu.themes, &menu.current, bar.font).map(Message::MenuPick);
+        let placed = container(panel)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(padding)
+            .align_x(h_align)
+            .align_y(v_align);
+        mouse_area(placed).on_press(Message::MenuClose).into()
     }
 }

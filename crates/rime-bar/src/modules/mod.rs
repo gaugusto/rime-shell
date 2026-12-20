@@ -12,6 +12,7 @@
 
 pub mod clock;
 pub mod notifications;
+pub mod theme;
 pub mod workspaces;
 
 use iced::widget::container;
@@ -24,6 +25,7 @@ use crate::niri;
 pub const TYPES: &[(&str, &[&str])] = &[
     ("clock", clock::KEYS),
     ("notifications", notifications::KEYS),
+    ("theme", theme::KEYS),
     ("workspaces", workspaces::KEYS),
 ];
 
@@ -77,6 +79,7 @@ impl Common {
 pub enum Module {
     Clock(clock::Clock),
     Notifications(notifications::Notifications),
+    Theme(theme::Theme),
     Workspaces(workspaces::Workspaces),
 }
 
@@ -84,6 +87,7 @@ pub enum Module {
 pub enum ModuleMessage {
     Clock(clock::Message),
     Notifications(notifications::Message),
+    Theme(theme::Message),
     Workspaces(workspaces::Message),
 }
 
@@ -95,6 +99,7 @@ impl Module {
             "notifications" => {
                 Module::Notifications(notifications::Notifications::from_conf(r, section, common))
             }
+            "theme" => Module::Theme(theme::Theme::from_conf(r, section, common)),
             "workspaces" => Module::Workspaces(workspaces::Workspaces::from_conf(r, section, common)),
             _ => return None,
         })
@@ -106,6 +111,7 @@ impl Module {
             (Module::Notifications(m), ModuleMessage::Notifications(msg)) => {
                 m.update(msg).map(ModuleMessage::Notifications)
             }
+            (Module::Theme(m), ModuleMessage::Theme(msg)) => m.update(msg).map(ModuleMessage::Theme),
             (Module::Workspaces(m), ModuleMessage::Workspaces(msg)) => {
                 m.update(msg, niri).map(ModuleMessage::Workspaces)
             }
@@ -119,6 +125,7 @@ impl Module {
             Module::Notifications(m) => {
                 m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Notifications))
             }
+            Module::Theme(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Theme)),
             Module::Workspaces(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Workspaces)),
         }
     }
@@ -127,7 +134,23 @@ impl Module {
         match self {
             Module::Clock(m) => m.subscription().map(ModuleMessage::Clock),
             Module::Notifications(m) => m.subscription().map(ModuleMessage::Notifications),
-            Module::Workspaces(_) => Subscription::none(),
+            Module::Theme(_) | Module::Workspaces(_) => Subscription::none(),
+        }
+    }
+
+    /// Passa o estado vivo de `old` (conexões, status) para este módulo recém-criado, na
+    /// recarga das cores: a config é refeita, mas o que o módulo já sabe não se perde.
+    pub fn adopt_state(&mut self, old: &Module) {
+        if let (Module::Notifications(new), Module::Notifications(old)) = (self, old) {
+            new.adopt_state(old);
+        }
+    }
+
+    /// O módulo de tema, se for um.
+    pub fn as_theme_mut(&mut self) -> Option<&mut theme::Theme> {
+        match self {
+            Module::Theme(m) => Some(m),
+            _ => None,
         }
     }
 }

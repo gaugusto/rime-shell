@@ -25,7 +25,8 @@ use crate::config::Config;
 use crate::niri;
 use crate::source::Source;
 
-/// De quanto em quanto tempo o `.conf` e o `colors.conf` são conferidos.
+/// De quanto em quanto tempo o `.conf` do rime-bg é conferido. As cores (tema e
+/// `colors.conf`) não entram aqui: chegam pelo aviso `palette_changes` (inotify).
 const WATCH: Duration = Duration::from_secs(2);
 
 /// Quanto tempo a imagem anterior fica por baixo da nova (envio à GPU em andamento).
@@ -47,6 +48,8 @@ pub enum Message {
     Rotate,
     /// Confere se a configuração mudou no disco.
     CheckConfig,
+    /// O tema ou o `colors.conf` mudou: recarrega a paleta e a configuração.
+    PaletteChanged,
     /// Imagem decodificada (ou o erro).
     Decoded(PathBuf, Result<Handle, String>),
     /// Uma superfície foi fechada pelo layershellev (o monitor sumiu).
@@ -103,9 +106,10 @@ impl App {
         crate::PROGRAM.to_string()
     }
 
+    /// Arquivos conferidos por polling: só o `.conf` do programa (a paleta é observada
+    /// pelo inotify, em `palette_changes`).
     fn watched(&self) -> Vec<PathBuf> {
-        let program = self.custom.clone().or_else(|| rime_core::paths::program_conf(crate::PROGRAM));
-        [program, rime_core::paths::colors_conf()].into_iter().flatten().collect()
+        self.custom.clone().or_else(|| rime_core::paths::program_conf(crate::PROGRAM)).into_iter().collect()
     }
 
     fn read_stamps(&self) -> Vec<Option<SystemTime>> {
@@ -117,6 +121,7 @@ impl App {
             Subscription::run(niri::events).map(Message::Niri),
             iced::window::close_events().map(Message::WindowClosed),
             iced::time::every(WATCH).map(|_| Message::CheckConfig),
+            Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged),
         ];
         if self.sources.values().any(|s| s.len() > 1) || self.shown.values().any(|s| s.previous.is_some()) {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Rotate));
@@ -164,6 +169,9 @@ impl App {
                 }
                 Task::none()
             }
+            Message::PaletteChanged => {
+                if self.reload() { self.request_images() } else { Task::none() }
+            }
             Message::WindowClosed(id) => {
                 // Fechamentos pedidos pelo próprio app (RemoveWindow) já tiraram o id de
                 // `surfaces`; só o que ainda consta aqui é uma queda externa (monitor que sumiu).
@@ -202,8 +210,14 @@ impl App {
         loaded.diagnostics.flush();
         if config != self.config {
             eprintln!("{}: configuração relida", crate::PROGRAM);
-            self.config = config;
-            self.sources.clear();
+            let old = std::mem::replace(&mut self.config, config);
+            // Só recomeça a sequência de imagens (pasta, intervalo, ordem) quando isso mudou;
+            // trocar só as cores não deve pular para a primeira imagem da pasta.
+            let config = &self.config;
+            self.sources.retain(|output, _| {
+                let (before, after) = (old.look(output), config.look(output));
+                before.image == after.image && before.interval == after.interval && before.order == after.order
+            });
             self.ensure_sources();
             return true;
         }

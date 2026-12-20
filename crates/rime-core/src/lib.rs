@@ -2,8 +2,9 @@
 //!
 //! Convenções que todos os programas seguem:
 //! - Cada programa `rime-x` lê `~/.config/rime-x/rime-x.conf` (`$XDG_CONFIG_HOME` respeitado).
-//! - As cores vêm de um único arquivo, `~/.config/rime-shell/colors.conf`, e os `.conf`
-//!   dos programas só referenciam cores pelo nome (`background = surface`).
+//! - As cores vêm de um tema (`~/.config/rime-shell/themes/NOME.conf`) ajustado por um
+//!   arquivo do usuário (`~/.config/rime-shell/colors.conf`). Os `.conf` dos programas só
+//!   referenciam cores pelo nome (`background = surface`). Veja [`theme`] e [`colors`].
 //! - Os valores padrão ficam embutidos no binário; o arquivo do usuário só precisa ter
 //!   o que muda. Na primeira execução, o arquivo padrão é criado como ponto de partida.
 
@@ -17,7 +18,10 @@ pub mod icons;
 pub mod iced_ext;
 pub mod paths;
 pub mod reader;
+pub mod theme;
 pub mod value;
+#[cfg(feature = "watch")]
+pub mod watch;
 pub mod wallpaper;
 
 pub use colors::{Color, Palette};

@@ -94,12 +94,15 @@ fn main() -> ExitCode {
         }
     }
     let settings = style::Settings::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics);
+    // A configuração e os avisos já impressos ficam para reconverter as cores ao trocar de tema.
+    let conf = startup.conf.clone();
+    let warned = startup.diagnostics.messages().to_vec();
     if let Some(code) = startup.finish() {
         return code;
     }
 
     let default_font = settings.body.font;
-    let boot = move || App::new(settings.clone(), options.clone());
+    let boot = move || App::new(settings.clone(), options.clone(), conf.clone(), warned.clone());
     let result = iced_layershell::daemon(boot, App::namespace, App::update, App::view)
         .subscription(App::subscription)
         .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: iced::Color::WHITE })

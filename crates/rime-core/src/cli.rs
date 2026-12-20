@@ -13,7 +13,8 @@ OPÇÕES COMUNS:
     -h, --help            Mostra esta ajuda.
     -V, --version         Mostra a versão.
 
-Cores: ~/.config/rime-shell/colors.conf (compartilhado por todos os programas).
+Cores: tema em ~/.config/rime-shell/themes/ (selecionado em ~/.local/state/rime-shell/theme)
+e ajustes em ~/.config/rime-shell/colors.conf (compartilhados por todos os programas).
 ";
 
 #[derive(Debug, Default, Clone)]

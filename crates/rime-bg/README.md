@@ -26,9 +26,12 @@ layer-rule {
 
 ## Trocar o plano de fundo
 
-Edite `~/.config/rime-bg/rime-bg.conf` e salve: o arquivo (e o `colors.conf`) é
-conferido a cada 2 s e relido quando muda. A imagem atual fica na tela até a nova estar
-pronta, sem piscar.
+Edite `~/.config/rime-bg/rime-bg.conf` e salve: o arquivo é conferido a cada 2 s e relido
+quando muda. A imagem atual fica na tela até a nova estar pronta, sem piscar.
+
+As cores vêm da paleta (tema selecionado e `colors.conf`) e recarregam ao vivo: trocar o
+tema ou editar o `colors.conf` atualiza o fundo sem reiniciar. A sequência de imagens de
+uma pasta não recomeça por isso; só muda se a imagem, o intervalo ou a ordem mudarem.
 
 ```conf
 [background]

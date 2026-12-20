@@ -22,6 +22,30 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 | `workspaces` | Workspaces do niri (do monitor da barra ou de todos), com cores para foco, visível, vazio e urgente | clique foca; rolar troca para o vizinho |
 | `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique alterna para `format-alt` |
 | `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`) e com a central aberta (`open-background`); sino cortado com o "não perturbe" (`dnd-foreground`) | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
+| `theme` | Nome do tema de cores atual (`label`, com `{theme}`) | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
+
+### Menu de temas
+
+O módulo `theme` mostra o tema atual. Ao clicar, a barra abre um menu logo abaixo (ou acima,
+na barra de baixo), do lado do módulo, com a lista de `rime_core::theme::list_themes()`; o tema
+atual vem marcado com ✓. A lista é relida a cada abertura.
+
+O menu é uma superfície layer-shell (camada overlay) de tela cheia e transparente, no monitor
+da barra clicada, com o painel desenhado por cima. Clique fora do painel ou Esc fecha, e clicar
+de novo no módulo também fecha (a camada cobre a barra). Não se usa popup xdg: a barra não
+depende do tratamento de grab/`popup_done` do layershellev vendorizado. O painel fica encostado
+no lado do módulo (esquerda, centro ou direita), não na posição exata dele dentro da parte.
+
+Clicar num tema grava a escolha (`set_theme`) e fecha o menu. Erro na troca vai para o stderr.
+
+### Cores ao vivo
+
+A barra assina `rime_core::watch::palette_changes` (inotify, sem polling). Quando o tema
+selecionado, a pasta `themes/` ou o `colors.conf` mudam, ela refaz a paleta e a configuração a
+partir do `.conf` já lido, sem reiniciar. Os módulos mantêm o estado vivo: a conexão e o
+status do rime-notify não se perdem. Avisos novos saem no stderr; os já mostrados não se repetem.
+
+Mudanças no `.conf` da barra (posição, altura, módulos) continuam valendo só depois de reiniciar.
 
 O relógio acorda só na virada do minuto (ou do segundo, se o formato tiver segundos).
 

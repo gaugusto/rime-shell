@@ -10,6 +10,10 @@ default = []
 # Conversões para tipos do iced (cores, fontes) e consulta ao fontconfig.
 # O rime-idle não usa iced nem liga a libfontconfig.
 iced = ["dep:iced"]
+# Aviso de mudança de tema e cores (inotify, sem polling): rime-core::watch.
+watch = ["dep:notify", "dep:futures-channel"]
 
 [dependencies]
 iced = { workspace = true, optional = true }
+notify = { version = "8", optional = true }
+futures-channel = { version = "0.3", optional = true }

@@ -50,14 +50,20 @@ fn main() -> ExitCode {
         return ExitCode::from(2);
     }
     let config = config::Config::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics);
+    // Avisos já impressos: a recarga das cores não os repete.
+    let shown: std::collections::HashSet<String> = startup.diagnostics.messages().iter().cloned().collect();
     if let Some(code) = startup.finish() {
         return code;
     }
 
     let (font, font_size) = (config.bar.font, config.bar.font_size);
     // O iced pede uma função de boot reutilizável; a configuração é entregue uma vez só.
-    let config = std::cell::RefCell::new(Some(config));
-    let boot = move || App::new(config.borrow_mut().take().expect("boot é chamado uma vez"));
+    let conf = startup.conf;
+    let state = std::cell::RefCell::new(Some((config, conf, shown)));
+    let boot = move || {
+        let (config, conf, shown) = state.borrow_mut().take().expect("boot é chamado uma vez");
+        App::new(config, conf, shown)
+    };
     let result = iced_layershell::daemon(boot, App::namespace, App::update, App::view)
         .subscription(App::subscription)
         .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: iced::Color::WHITE })

@@ -22,7 +22,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 
 | Crate | Função | Base técnica |
 |---|---|---|
-| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta, CLI comum, ícones | feature `iced` opcional (conversões de cor/fonte) |
+| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta e temas, CLI comum, ícones | features `iced` (conversões de cor/fonte) e `watch` (aviso de mudança de tema, inotify) |
 | `rime-launcher` | Launcher de apps com modo dmenu (ex-rauncher) | iced_layershell, nucleo-matcher |
 | `rime-notify` | Servidor `org.freedesktop.Notifications` + central de notificações e "não perturbe" | iced_layershell, zbus (service) |
 | `rime-lock` | Bloqueio de tela (ext-session-lock-v1 + PAM) | iced_sessionlock, libpam via FFI própria (sem bindgen) |
@@ -80,8 +80,25 @@ Regras de configuração que o código precisa respeitar:
   geram aviso de "desconhecida". Opção nova = acrescentar no `.conf` padrão, com
   comentário explicando.
 - **Cores só pela paleta**: os `.conf` dos programas não aceitam cor literal, só nomes
-  definidos em `~/.config/rime-shell/colors.conf` (padrão embutido:
-  `config/colors.conf`, Tokyo Night). Cor nova = entrada nova na paleta.
+  da paleta. A paleta tem três camadas (`rime_core::colors`): padrão embutido
+  (`config/themes/tokyonight-storm.conf`) → tema selecionado
+  (`~/.config/rime-shell/themes/NOME.conf`, seleção em
+  `~/.local/state/rime-shell/theme`) → ajustes do usuário
+  (`~/.config/rime-shell/colors.conf`, modelo comentado em `config/colors.conf`).
+  Temas embutidos: `config/themes/*.conf`, gravados em `themes/` se faltarem.
+  Cor nova = entrada nova na paleta de todos os temas.
+- **Temas (API pública de `rime_core::theme`)**: `list_themes() -> Vec<String>` (união
+  dos embutidos e dos `.conf` da pasta, ordenada), `current_theme() -> String` (nome
+  selecionado, sem validar), `set_theme(name: &str) -> Result<(), String>` (valida o
+  nome, exige que o tema exista e grava o estado de forma atômica). Caminhos em
+  `paths::themes_dir()` e `paths::theme_state()`. `rime_core::colors::Palette::load`
+  monta a paleta completa.
+- **Aviso de mudança (feature `watch` do rime-core)**:
+  `rime_core::watch::palette_changes() -> UnboundedReceiver<()>`, sem polling (inotify
+  via `notify`, com debounce de 150 ms). Avisa quando muda o estado do tema, a pasta
+  `themes/` (um `.conf`) ou o `colors.conf`. Uso com iced:
+  `iced::Subscription::run(rime_core::watch::palette_changes)`. Cria as pastas pai se
+  faltarem. Os programas que ficam de pé devem usar isso para recarregar as cores.
 - Valores comuns têm parsers em `rime_core::value` (`length`, `padding`, `integer`,
   `boolean`, `duration`, `font_weight`, `list`). Caminhos em `rime_core::paths`
   (respeitam `$XDG_CONFIG_HOME` e `$XDG_STATE_HOME`; estado fica em
@@ -111,7 +128,8 @@ Regras de configuração que o código precisa respeitar:
 - **rime-idle**: os comandos rodam com `sh -c` e herdam o PATH da sessão, que costuma
   não ter `~/.cargo/bin` (por isso os `.conf` usam caminho completo). Segura um inibidor
   `delay` do logind para rodar `[before-sleep]` antes da suspensão.
-- **rime-bg**: relê o `.conf` e o `colors.conf` a cada 2 s; decodifica imagens numa
+- **rime-bg**: relê o `.conf` a cada 2 s (polling); as cores recarregam pelo aviso
+  `palette_changes` (tema e `colors.conf`); decodifica imagens numa
   thread; mantém a imagem anterior desenhada por 3 s após a troca (o iced envia imagens
   grandes à GPU em segundo plano).
 

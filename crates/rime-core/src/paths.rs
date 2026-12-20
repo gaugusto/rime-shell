@@ -36,6 +36,16 @@ pub fn colors_conf() -> Option<PathBuf> {
     config_dir(crate::SHELL_NAME).map(|d| d.join("colors.conf"))
 }
 
+/// `~/.config/rime-shell/themes/`: um arquivo `NOME.conf` por tema.
+pub fn themes_dir() -> Option<PathBuf> {
+    config_dir(crate::SHELL_NAME).map(|d| d.join("themes"))
+}
+
+/// `~/.local/state/rime-shell/theme`: uma linha com o nome do tema selecionado.
+pub fn theme_state() -> Option<PathBuf> {
+    state_dir(crate::SHELL_NAME).map(|d| d.join("theme"))
+}
+
 /// `~/.local/state/<program>/`.
 pub fn state_dir(program: &str) -> Option<PathBuf> {
     state_home().map(|s| s.join(program))

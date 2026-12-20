@@ -1,14 +1,28 @@
-//! Paleta de cores única do rime-shell (`~/.config/rime-shell/colors.conf`).
+//! Paleta de cores única do rime-shell.
+//!
+//! A paleta é montada em três camadas, da menor para a maior prioridade:
+//! 1. padrão embutido: o tema `tokyonight-storm` do binário ([`DEFAULT_COLORS`]);
+//! 2. tema selecionado: `~/.config/rime-shell/themes/NOME.conf` (veja [`crate::theme`]);
+//! 3. ajustes do usuário: `~/.config/rime-shell/colors.conf`.
 //!
 //! Os programas não aceitam cores literais nos seus `.conf`: só nomes desta paleta.
-//! Assim, trocar o tema de todo o conjunto é editar um único arquivo.
+//! Assim, trocar o tema de todo o conjunto é trocar um arquivo de estado.
 
 use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
 
-use crate::conf::{Conf, Diagnostics};
+use crate::conf::{Conf, DEFAULT_SOURCE, Diagnostics};
 use crate::paths;
+use crate::theme;
 
-pub const DEFAULT_COLORS: &str = include_str!("../../../config/colors.conf");
+/// Cores padrão embutidas: o tema `tokyonight-storm`. Usado como primeira camada e
+/// como texto de referência dos `.conf` nos testes dos programas.
+pub const DEFAULT_COLORS: &str = include_str!("../../../config/themes/tokyonight-storm.conf");
+
+/// Modelo de `~/.config/rime-shell/colors.conf`, criado na primeira execução.
+/// Todo comentado: são só os ajustes do usuário.
+pub const COLORS_CONF_TEMPLATE: &str = include_str!("../../../config/colors.conf");
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
@@ -83,12 +97,87 @@ pub struct Palette {
     colors: HashMap<String, Color>,
 }
 
+/// Arquivos que formam a paleta. `None` quando o caminho base não pode ser determinado.
+#[derive(Debug, Clone, Default)]
+struct Locations {
+    themes_dir: Option<PathBuf>,
+    state: Option<PathBuf>,
+    colors: Option<PathBuf>,
+}
+
+impl Locations {
+    fn user() -> Self {
+        Self { themes_dir: paths::themes_dir(), state: paths::theme_state(), colors: paths::colors_conf() }
+    }
+}
+
+/// Monta o `Conf` das três camadas (sem resolver as referências entre nomes).
+fn layered(loc: &Locations, diag: &mut Diagnostics) -> Conf {
+    // Temas embutidos que faltam viram arquivos editáveis (existentes não mudam).
+    if let Some(dir) = &loc.themes_dir {
+        for (name, text) in theme::BUILTIN_THEMES {
+            paths::write_default(&dir.join(format!("{name}.conf")), text);
+        }
+    }
+
+    // 1. padrão embutido.
+    let mut conf = Conf::parse(DEFAULT_COLORS, DEFAULT_SOURCE, diag);
+
+    // 2. tema selecionado (arquivo do usuário, ou o embutido se não houver arquivo).
+    // Sem seleção, vale o padrão (que sempre existe). Com seleção inexistente, avisa e
+    // mantém o padrão embutido, que já está na camada 1.
+    match theme::read_selected(loc.state.as_deref()) {
+        None => {
+            if let Some((text, source)) = theme_layer(theme::DEFAULT_THEME, loc) {
+                conf.merge(Conf::parse(&text, &source, diag));
+            }
+        }
+        Some(name) => match theme_layer(&name, loc) {
+            Some((text, source)) => conf.merge(Conf::parse(&text, &source, diag)),
+            None => {
+                let state = loc.state.as_ref().map(|p| format!("{}:1", p.display())).unwrap_or_default();
+                diag.warn(format!("{state}: tema inexistente: {name}; usando {}", theme::DEFAULT_THEME));
+            }
+        },
+    }
+
+    // 3. ajustes do usuário. Se o arquivo não existe, é criado comentado.
+    if let Some(path) = &loc.colors {
+        match fs::read_to_string(path) {
+            Ok(text) => conf.merge(Conf::parse(&text, &path.display().to_string(), diag)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                paths::write_default(path, COLORS_CONF_TEMPLATE);
+            }
+            Err(e) => diag.warn(format!("{}: {e}", path.display())),
+        }
+    }
+    conf
+}
+
+/// Texto do tema `name` e a origem para as mensagens: o arquivo em `themes/` tem
+/// prioridade sobre o embutido. Nomes inválidos não são procurados em disco.
+fn theme_layer(name: &str, loc: &Locations) -> Option<(String, String)> {
+    if !theme::is_valid_name(name) {
+        return None;
+    }
+    if let Some(dir) = &loc.themes_dir {
+        let path = dir.join(format!("{name}.conf"));
+        if let Ok(text) = fs::read_to_string(&path) {
+            return Some((text, path.display().to_string()));
+        }
+    }
+    theme::builtin(name).map(|text| (text.to_string(), format!("tema embutido {name}")))
+}
+
 impl Palette {
-    /// Paleta embutida + `~/.config/rime-shell/colors.conf` (criado se não existir).
+    /// Paleta completa: padrão embutido → tema selecionado → `colors.conf`.
+    /// Na primeira execução grava os temas embutidos que faltam em `themes/` e o
+    /// `colors.conf` comentado. Arquivos existentes nunca são sobrescritos.
     pub fn load(diag: &mut Diagnostics) -> Self {
-        let conf = Conf::load_layered(DEFAULT_COLORS, paths::colors_conf().as_deref(), true, diag);
+        let conf = layered(&Locations::user(), diag);
         Self::from_conf(&conf, diag)
     }
+
 
     pub fn from_conf(conf: &Conf, diag: &mut Diagnostics) -> Self {
         let mut colors = HashMap::new();
@@ -163,6 +252,9 @@ impl Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    use crate::theme::testutil::tmpdir;
 
     fn palette(user: &str) -> (Palette, Diagnostics) {
         let mut d = Diagnostics::new("teste");
@@ -171,11 +263,33 @@ mod tests {
         (Palette::from_conf(&conf, &mut d), d)
     }
 
+    /// Paleta montada pelas três camadas, com os caminhos apontando para `dir`.
+    fn layers(dir: &Path, state: Option<&str>, colors: Option<&str>) -> (Palette, Diagnostics) {
+        let loc = Locations {
+            themes_dir: Some(dir.join("themes")),
+            state: Some(dir.join("state").join("theme")),
+            colors: Some(dir.join("colors.conf")),
+        };
+        if let Some(s) = state {
+            fs::create_dir_all(dir.join("state")).unwrap();
+            fs::write(dir.join("state").join("theme"), s).unwrap();
+        }
+        if let Some(c) = colors {
+            fs::write(dir.join("colors.conf"), c).unwrap();
+        }
+        let mut d = Diagnostics::new("teste");
+        let conf = layered(&loc, &mut d);
+        (Palette::from_conf(&conf, &mut d), d)
+    }
+
+    const STORM_BG: Color = Color { r: 0x24 as f32 / 255.0, g: 0x28 as f32 / 255.0, b: 0x3b as f32 / 255.0, a: 1.0 };
+    const MOCHA_BG: Color = Color { r: 0x1e as f32 / 255.0, g: 0x1e as f32 / 255.0, b: 0x2e as f32 / 255.0, a: 1.0 };
+
     #[test]
     fn default_palette_is_clean() {
         let (p, d) = palette("");
         assert!(d.is_empty(), "{:?}", d.messages());
-        assert_eq!(p.get("background"), Some(Color::from_rgba8(0x1a, 0x1b, 0x26, 1.0)));
+        assert_eq!(p.get("background"), Some(STORM_BG));
         // border-focus aponta para accent.
         assert_eq!(p.get("border-focus"), p.get("accent"));
         assert_eq!(p.get("overlay").unwrap().a, 0xe6 as f32 / 255.0);
@@ -203,12 +317,90 @@ mod tests {
     fn invalid_user_color_keeps_default() {
         let (p, d) = palette("[colors]\nbackground = #zzzzzz\n");
         assert_eq!(d.messages().len(), 1);
-        assert_eq!(p.get("background"), Some(Color::from_rgba8(0x1a, 0x1b, 0x26, 1.0)));
+        assert_eq!(p.get("background"), Some(STORM_BG));
     }
 
     #[test]
     fn cycles_and_bad_values() {
         let (_, d) = palette("[colors]\na = b\nb = a\nruim = #12\n");
         assert_eq!(d.messages().len(), 3, "{:?}", d.messages());
+    }
+
+    #[test]
+    fn every_builtin_theme_has_all_names() {
+        const NAMES: [&str; 17] = [
+            "background", "surface", "surface-alt", "selection", "overlay", "foreground", "foreground-dim", "muted",
+            "subtle", "border", "border-focus", "accent", "accent-alt", "info", "success", "warning", "error",
+        ];
+        for (name, text) in theme::BUILTIN_THEMES {
+            let mut d = Diagnostics::new("teste");
+            let conf = Conf::parse(text, name, &mut d);
+            let p = Palette::from_conf(&conf, &mut d);
+            assert!(d.is_empty(), "{name}: {:?}", d.messages());
+            for n in NAMES {
+                assert!(p.get(n).is_some(), "{name} sem a cor {n}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_files_uses_default_theme() {
+        let dir = tmpdir("sem-arquivos");
+        let (p, d) = layers(&dir, None, None);
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(p.get("background"), Some(STORM_BG));
+    }
+
+    #[test]
+    fn selected_theme_then_user_overrides() {
+        let dir = tmpdir("camadas");
+        let (p, d) = layers(&dir, Some("catppuccin-mocha\n"), Some("[colors]\naccent = #ff0000\n"));
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(p.get("background"), Some(MOCHA_BG), "tema selecionado");
+        assert_eq!(p.get("accent"), Some(Color::from_rgba8(255, 0, 0, 1.0)), "colors.conf sobrepõe o tema");
+        assert_eq!(p.get("border-focus"), p.get("accent"), "referência segue o valor final");
+    }
+
+    #[test]
+    fn theme_file_in_themes_dir_wins_over_builtin() {
+        let dir = tmpdir("arquivo-tema");
+        fs::create_dir_all(dir.join("themes")).unwrap();
+        fs::write(dir.join("themes").join("catppuccin-mocha.conf"), "[colors]\nbackground = #000000\n").unwrap();
+        let (p, d) = layers(&dir, Some("catppuccin-mocha"), None);
+        assert_eq!(p.get("background"), Some(Color::BLACK), "{:?}", d.messages());
+        // Cor que o arquivo não define cai no padrão embutido.
+        assert_eq!(p.get("accent"), Some(Color::from_rgba8(0x7a, 0xa2, 0xf7, 1.0)));
+    }
+
+    #[test]
+    fn unknown_theme_warns_and_uses_default() {
+        let dir = tmpdir("inexistente");
+        let (p, d) = layers(&dir, Some("nao-existe\n"), None);
+        assert_eq!(p.get("background"), Some(STORM_BG));
+        assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
+        assert!(d.messages()[0].contains("theme:1: tema inexistente: nao-existe"), "{:?}", d.messages());
+    }
+
+    #[test]
+    fn writes_missing_builtins_and_colors_template_only() {
+        let dir = tmpdir("primeira-vez");
+        fs::create_dir_all(dir.join("themes")).unwrap();
+        fs::write(dir.join("themes").join("tokyonight-storm.conf"), "# meu\n[colors]\nerror = #ff0000\n").unwrap();
+        let (_, d) = layers(&dir, None, None);
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert!(dir.join("themes").join("catppuccin-mocha.conf").is_file(), "tema faltante é gravado");
+        let kept = fs::read_to_string(dir.join("themes").join("tokyonight-storm.conf")).unwrap();
+        assert!(kept.contains("error = #ff0000"), "tema existente não é sobrescrito");
+        let colors = fs::read_to_string(dir.join("colors.conf")).unwrap();
+        assert_eq!(colors, COLORS_CONF_TEMPLATE);
+    }
+
+    #[test]
+    fn warnings_point_to_the_right_file_and_line() {
+        let dir = tmpdir("avisos");
+        let (p, d) = layers(&dir, Some("catppuccin-mocha"), Some("[colors]\naccent = #zz\n"));
+        assert_eq!(p.get("accent"), Some(Color::from_rgba8(0x89, 0xb4, 0xfa, 1.0)), "volta ao tema");
+        let esperado = format!("{}:2", dir.join("colors.conf").display());
+        assert!(d.messages().iter().any(|m| m.starts_with(&esperado)), "{:?}", d.messages());
     }
 }

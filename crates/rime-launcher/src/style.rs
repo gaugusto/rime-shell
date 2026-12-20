@@ -268,7 +268,7 @@ mod tests {
     fn default_conf_is_clean() {
         let (s, d) = build("", "");
         assert!(d.is_empty(), "{:?}", d.messages());
-        assert_eq!(s.window.background, Color::from_rgb8(0x1a, 0x1b, 0x26));
+        assert_eq!(s.window.background, Color::from_rgb8(0x24, 0x28, 0x3b));
         assert_eq!(s.title.selected_color, Some(Color::from_rgb8(0x7a, 0xa2, 0xf7)));
         assert_eq!(s.title.weight, Weight::Semibold);
         assert_eq!(s.row.selected.border.unwrap().width, 1.0);
@@ -290,7 +290,7 @@ mod tests {
         let (s, d) = build("[window]\nbackground = #000000\nwidht = 700\n[row.selected]\nbackground = accent-alt\n", "");
         assert_eq!(d.messages().len(), 2, "{:?}", d.messages());
         // O valor literal foi recusado: continua o padrão.
-        assert_eq!(s.window.background, Color::from_rgb8(0x1a, 0x1b, 0x26));
+        assert_eq!(s.window.background, Color::from_rgb8(0x24, 0x28, 0x3b));
         assert_eq!(s.row.selected.background, Some(Color::from_rgb8(0xbb, 0x9a, 0xf7)));
     }
 }
