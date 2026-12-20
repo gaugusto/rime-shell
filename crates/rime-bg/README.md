@@ -63,3 +63,11 @@ image = ~/.config/backgrounds/barco.jpg
 - O iced envia imagens grandes à GPU em segundo plano e não as desenha até lá. Por
   isso, por 3 s depois de cada troca, a imagem anterior continua desenhada por baixo
   da nova.
+- A imagem de cada monitor fica registrada em `~/.local/state/rime-bg/current`, uma
+  linha por monitor (`NOME<tab>/caminho/da/imagem`, em ordem de nome). O rime-lock lê
+  esse arquivo para usar o mesmo plano de fundo (chave `[background] rime-bg`).
+- Para o rime-lock mostrar o fundo sem atraso, a imagem do primeiro monitor (em ordem de
+  nome) também é gravada em `~/.local/state/rime-bg/lock.rgba`, já decodificada e no
+  tamanho do maior monitor (RGBA cru, cobrindo a tela e cortada ao centro). A cópia é
+  gerada numa thread à parte quando a imagem ou os monitores mudam, e é descartada pelo
+  rime-lock se o arquivo de origem mudar depois (caminho, data ou tamanho diferentes).

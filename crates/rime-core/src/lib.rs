@@ -16,6 +16,7 @@ pub mod iced_ext;
 pub mod paths;
 pub mod reader;
 pub mod value;
+pub mod wallpaper;
 
 pub use colors::{Color, Palette};
 pub use conf::{Conf, Diagnostics};

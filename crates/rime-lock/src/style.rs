@@ -58,6 +58,9 @@ pub struct Settings {
     pub date_format: String,
     pub spacing: f32,
     pub background: Color,
+    /// Usa a imagem que o rime-bg está mostrando (ver [`rime_bg_image`]).
+    pub rime_bg: bool,
+    /// Imagem de `[background] image`, já conferida.
     pub image: Option<PathBuf>,
     pub dim: f32,
     pub clock: TextStyle,
@@ -142,6 +145,7 @@ impl Settings {
             date_format: format(&mut r, "date-format", "%A, %d de %B"),
             spacing: r.length("general", "spacing", 16.0),
             background: color(&mut r, "background", "color", Color::BLACK),
+            rime_bg: r.boolean("background", "rime-bg", true),
             image,
             dim: r.number("background", "dim", 0.0..=1.0, 0.4),
             clock: text(&mut r, "clock", 72.0),
@@ -156,6 +160,12 @@ impl Settings {
             },
         }
     }
+}
+
+/// Imagem que o rime-bg está mostrando: a do primeiro monitor (em ordem de nome) cujo
+/// arquivo ainda existe.
+pub fn rime_bg_image() -> Option<PathBuf> {
+    rime_core::wallpaper::read_current().into_iter().map(|(_, path)| path).find(|p| p.is_file())
 }
 
 fn expand_home(p: &str) -> PathBuf {
@@ -222,6 +232,16 @@ mod tests {
         assert!(s.show_caps_lock);
         assert_eq!(s.locale, Locale::pt_BR);
         assert!(s.image.is_none());
+        assert!(s.rime_bg);
+    }
+
+    #[test]
+    fn rime_bg_key_is_read() {
+        let (s, d) = build("[general]\nlocale = pt_BR\n[background]\nrime-bg = false\n");
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert!(!s.rime_bg);
+        let (_, d) = build("[general]\nlocale = pt_BR\n[background]\nrime-bg = talvez\n");
+        assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
     }
 
     #[test]

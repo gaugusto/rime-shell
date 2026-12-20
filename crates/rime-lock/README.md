@@ -69,6 +69,13 @@ registrado.
 - `[general] clock-format` / `date-format` / `locale`: formatos do strftime; nomes de dias
   e meses no idioma de `LC_TIME`/`LANG` ou de `locale`.
 - `[background] image` e `dim`: imagem de fundo (cobre a tela) e escurecimento.
+- `[background] rime-bg`: com `true` (padrão), usa a imagem que o rime-bg está mostrando,
+  lida de `~/.local/state/rime-bg/current` (a do primeiro monitor, em ordem de nome). Se o
+  arquivo não existir ou não indicar nenhuma imagem existente, vale `image`. A imagem é
+  lida da cópia pronta que o rime-bg grava (`~/.local/state/rime-bg/lock.rgba`, já
+  decodificada e no tamanho da tela), então aparece junto com o campo de senha e o
+  relógio. Sem cópia válida, a imagem é decodificada no primeiro desenho e pode aparecer
+  um pouco depois.
 - `[input] border-*`: a cor da borda indica o estado (vazio, digitando, conferindo, erro).
 - `[input] key-highlight` / `delete-highlight` / `feedback`: a cada tecla a borda acende
   (uma cor ao digitar, outra ao apagar) e a bolinha nova salta e encolhe; `feedback = 0` desliga.

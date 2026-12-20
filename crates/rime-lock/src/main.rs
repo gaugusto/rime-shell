@@ -61,7 +61,13 @@ fn main() -> ExitCode {
             }
         }
     }
-    let settings = style::Settings::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics);
+    let mut settings = style::Settings::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics);
+    // Fica fora de `from_conf` para os testes não dependerem do estado do rime-bg.
+    if settings.rime_bg
+        && let Some(path) = style::rime_bg_image()
+    {
+        settings.image = Some(path);
+    }
     if let Some(code) = startup.finish() {
         return code;
     }
@@ -113,7 +119,13 @@ fn main() -> ExitCode {
 
     let default_font = settings.font;
     let background = settings.background;
-    let boot = move || App::new(settings.clone(), user.clone(), full_name.clone());
+    // Com a cópia pronta do rime-bg, a imagem já está decodificada no primeiro quadro;
+    // com `from_path`, o iced só a decodifica ao desenhar, e o fundo aparece depois.
+    let image = settings.image.as_ref().map(|path| match rime_core::wallpaper::read_lock_cache(path) {
+        Some((w, h, rgba)) => iced::widget::image::Handle::from_rgba(w, h, rgba),
+        None => iced::widget::image::Handle::from_path(path),
+    });
+    let boot = move || App::new(settings.clone(), user.clone(), full_name.clone(), image.clone());
     let result = iced_sessionlock::application(boot, App::update, App::view)
         .subscription(App::subscription)
         .style(move |_, _| iced::theme::Style { background_color: background, text_color: iced::Color::WHITE })

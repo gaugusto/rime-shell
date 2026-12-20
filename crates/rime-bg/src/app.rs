@@ -7,9 +7,12 @@
 //! O iced também envia imagens grandes à GPU em segundo plano e não as desenha até lá.
 //! Por isso, por alguns segundos depois da troca, a imagem anterior continua desenhada
 //! por baixo da nova.
+//!
+//! Para o rime-lock, a imagem do primeiro monitor também é gravada já decodificada e no
+//! tamanho da tela (`lock.rgba`, veja `rime_core::wallpaper`), numa thread à parte.
 
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use iced::widget::image::Handle;
@@ -59,6 +62,10 @@ pub struct App {
     custom: Option<PathBuf>,
     stamps: Vec<Option<SystemTime>>,
     outputs: Vec<String>,
+    /// Tamanho físico dos monitores que o informam.
+    sizes: HashMap<String, (u32, u32)>,
+    /// Último pedido de cópia para o rime-lock (imagem, tamanho).
+    lock_cache: Option<(PathBuf, (u32, u32))>,
     surfaces: Vec<Surface>,
     sources: HashMap<String, Source>,
     /// Imagem na tela de cada monitor.
@@ -77,6 +84,8 @@ impl App {
             stamps: Vec::new(),
             custom,
             outputs: Vec::new(),
+            sizes: HashMap::new(),
+            lock_cache: None,
             surfaces: Vec::new(),
             sources: HashMap::new(),
             shown: HashMap::new(),
@@ -114,11 +123,12 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Niri(niri::Event::Outputs(outputs)) => {
+            Message::Niri(niri::Event::Outputs(outputs, sizes)) => {
                 if self.last_error.take().is_some() {
                     eprintln!("{}: conectado ao niri", crate::PROGRAM);
                 }
                 self.outputs = outputs;
+                self.sizes = sizes;
                 let surfaces = self.sync();
                 Task::batch([surfaces, self.request_images()])
             }
@@ -225,6 +235,42 @@ impl App {
         self.shown.retain(|o, _| self.sources.contains_key(o));
         let current: HashSet<&std::path::Path> = self.sources.values().filter_map(Source::current).collect();
         self.images.retain(|p, _| current.contains(p.as_path()));
+        // Conta aos outros programas (ex.: rime-lock) qual imagem está em cada monitor.
+        let entries: Vec<(String, PathBuf)> = self
+            .sources
+            .iter()
+            .filter_map(|(output, source)| source.current().map(|p| (output.clone(), p.to_path_buf())))
+            .collect();
+        rime_core::wallpaper::write_current(&entries);
+        self.update_lock_cache(&entries);
+    }
+
+    /// Gera, numa thread, a cópia pronta da imagem do primeiro monitor (em ordem de nome)
+    /// para o rime-lock, no tamanho do maior monitor, se ela ainda não existe.
+    fn update_lock_cache(&mut self, entries: &[(String, PathBuf)]) {
+        let Some((_, path)) = entries.iter().min_by(|a, b| a.0.cmp(&b.0)) else { return };
+        let known = self.outputs.iter().filter_map(|o| self.sizes.get(o));
+        let Some(size) = known.fold(None, |acc: Option<(u32, u32)>, &(w, h)| {
+            Some(acc.map_or((w, h), |(aw, ah)| (aw.max(w), ah.max(h))))
+        }) else {
+            return;
+        };
+        // Mesmo caminho que vai para `current` (que o rime-lock lê).
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
+        let wanted = (path.clone(), size);
+        if self.lock_cache.as_ref() == Some(&wanted) {
+            return;
+        }
+        self.lock_cache = Some(wanted);
+        std::thread::spawn(move || {
+            // Já existe com esse tamanho (ex.: depois de reiniciar o rime-bg).
+            if rime_core::wallpaper::read_lock_cache(&path).is_some_and(|(w, h, _)| (w, h) == size) {
+                return;
+            }
+            if let Err(e) = write_lock_cache(&path, size) {
+                eprintln!("{}: não foi possível gerar a cópia para o rime-lock de {}: {e}", crate::PROGRAM, path.display());
+            }
+        });
     }
 
     fn ensure_sources(&mut self) {
@@ -305,6 +351,20 @@ async fn decode(path: PathBuf) -> Result<Handle, String> {
         let _ = tx.send(result);
     });
     rx.await.unwrap_or_else(|_| Err("a decodificação foi interrompida".into()))
+}
+
+/// Decodifica `path`, cobre `(largura, altura)` cortando ao centro (como
+/// `ContentFit::Cover`) e grava a cópia para o rime-lock.
+fn write_lock_cache(path: &Path, (width, height): (u32, u32)) -> Result<(), String> {
+    let img = ::image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?;
+    let rgba = img.resize_to_fill(width, height, ::image::imageops::FilterType::Triangle).into_rgba8();
+    let (w, h) = rgba.dimensions();
+    rime_core::wallpaper::write_lock_cache(path, w, h, rgba.as_raw()).map_err(|e| e.to_string())
 }
 
 fn layer_settings(output: &str) -> NewLayerShellSettings {

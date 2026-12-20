@@ -94,8 +94,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(s: Settings, user: String, full_name: Option<String>) -> Self {
-        let image = s.image.as_ref().map(image::Handle::from_path);
+    pub fn new(s: Settings, user: String, full_name: Option<String>, image: Option<image::Handle>) -> Self {
         let mut app = Self {
             display_name: full_name.unwrap_or_else(|| user.clone()),
             user,
