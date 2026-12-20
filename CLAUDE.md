@@ -126,6 +126,9 @@ waycrate/exwlshelleventloop (MIT, aviso em `vendor/LICENSE-exwlshelleventloop`):
   congelavam no primeiro quadro nos monitores reais.
 - `sessionlockev` 0.19.1: expõe os eventos `locked`/`finished` do
   `ext_session_lock_v1` pelo módulo `lock_events`.
+- `layershellev` 0.19.1: superfície pedida para um output pelo nome só é criada quando o
+  nome já chegou (`pending_layer_shells`). Sem isso, ao religar um monitor a barra ia para
+  o monitor ativo, porque o niri avisa o monitor antes de o nome chegar ao cliente.
 
 Mudanças em `vendor/` devem ser mínimas e descritas em [`vendor/README.md`](vendor/README.md).
 Remover cada cópia quando a versão oficial trouxer a correção.

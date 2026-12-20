@@ -48,3 +48,28 @@ iced_sessionlock como `iced_sessionlock::lock_events`):
   está ativo). Sem isto o rime-lock ficava parado, sem tela e sem sair.
 
 Remover esta cópia quando uma versão nova do sessionlockev expuser esses eventos.
+
+## layershellev 0.19.1 (superfície espera o nome do output)
+
+Cópia do [layershellev](https://crates.io/crates/layershellev) 0.19.1, base do
+iced_layershell (rime-bar, rime-bg, rime-notify, rime-launcher). Mudança em `src/lib.rs`:
+
+- Pedido de superfície com `OutputOption::OutputName(nome)` (ex.: `NewLayerShell`): se o nome
+  ainda não está no cache de outputs (`xdg_info_cache`), a superfície não é criada. O pedido
+  (settings, id e info) vai para `pending_layer_shells`.
+- A cada volta do laço de eventos, `release_ready_pending_shells` devolve à fila de retorno os
+  pedidos cujo output já tem nome. Assim a superfície é criada quando o `zxdg_output` manda o
+  evento `Name`.
+- `WindowState::request_close(id)` também descarta o pendente com esse id, para o app poder
+  desistir de uma superfície que nunca chegou a ser criada.
+
+Motivo: depois que um monitor é desligado e volta (desligamento por energia), o niri avisa o
+monitor pelo IPC antes de o cliente receber o nome do `wl_output`. Antes, o layershellev
+achava `None` e chamava `get_layer_surface` sem output: o compositor colocava a barra do monitor
+que voltou no monitor ativo.
+
+`OutputOption::Active` e `OutputOption::Output(..)` não mudam. `NewInputPanel` mantém o
+comportamento original (já ignora o pedido quando não acha o output, não cai no monitor ativo).
+
+Remover esta cópia quando uma versão nova do layershellev trouxer a espera pelo nome do output.
+A licença é a mesma MIT do exwlshelleventloop, em `vendor/LICENSE-exwlshelleventloop`.

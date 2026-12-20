@@ -14,6 +14,8 @@ use crate::niri;
 pub enum Message {
     Niri(niri::Event),
     Module(usize, ModuleMessage),
+    /// Uma superfície foi fechada pelo layershellev (o monitor sumiu).
+    WindowClosed(IcedId),
 }
 
 struct Surface {
@@ -40,7 +42,10 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         // O niri é sempre ouvido: além dos módulos, é por ele que a barra sabe os monitores.
-        let mut subs = vec![Subscription::run(niri::events).map(Message::Niri)];
+        let mut subs = vec![
+            Subscription::run(niri::events).map(Message::Niri),
+            iced::window::close_events().map(Message::WindowClosed),
+        ];
         for (i, module) in self.config.modules.iter().enumerate() {
             subs.push(module.subscription().with(i).map(|(i, m)| Message::Module(i, m)));
         }
@@ -49,6 +54,17 @@ impl App {
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::WindowClosed(id) => {
+                // Fechamentos pedidos pelo próprio app (RemoveWindow) já tiraram o id de
+                // `surfaces`; só o que ainda consta aqui é uma queda externa (monitor que sumiu).
+                let before = self.surfaces.len();
+                self.surfaces.retain(|s| s.id != id);
+                if self.surfaces.len() == before {
+                    return Task::none();
+                }
+                // Recria a barra se o niri ainda listar o monitor.
+                self.sync_surfaces()
+            }
             Message::Niri(niri::Event::Workspaces(list)) => {
                 if self.last_error.take().is_some() {
                     eprintln!("{}: conectado ao niri", crate::PROGRAM);

@@ -26,3 +26,6 @@ iced_layershell = { path = "vendor/iced_layershell" }
 iced_sessionlock = { path = "vendor/iced_sessionlock" }
 # sessionlockev 0.19.1 com os eventos locked/finished do protocolo (antes ignorados).
 sessionlockev = { path = "vendor/sessionlockev" }
+# layershellev 0.19.1 que espera o nome do output antes de criar a superfície (evita a barra
+# cair no monitor ativo quando um monitor volta). Veja vendor/README.md.
+layershellev = { path = "vendor/layershellev" }

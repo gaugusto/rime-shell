@@ -49,6 +49,8 @@ pub enum Message {
     CheckConfig,
     /// Imagem decodificada (ou o erro).
     Decoded(PathBuf, Result<Handle, String>),
+    /// Uma superfície foi fechada pelo layershellev (o monitor sumiu).
+    WindowClosed(IcedId),
 }
 
 struct Surface {
@@ -113,6 +115,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             Subscription::run(niri::events).map(Message::Niri),
+            iced::window::close_events().map(Message::WindowClosed),
             iced::time::every(WATCH).map(|_| Message::CheckConfig),
         ];
         if self.sources.values().any(|s| s.len() > 1) || self.shown.values().any(|s| s.previous.is_some()) {
@@ -160,6 +163,21 @@ impl App {
                     }
                 }
                 Task::none()
+            }
+            Message::WindowClosed(id) => {
+                // Fechamentos pedidos pelo próprio app (RemoveWindow) já tiraram o id de
+                // `surfaces`; só o que ainda consta aqui é uma queda externa (monitor que sumiu).
+                let Some(pos) = self.surfaces.iter().position(|s| s.id == id) else {
+                    return Task::none();
+                };
+                let surface = self.surfaces.remove(pos);
+                // A imagem anterior por baixo (sobreposição) era da superfície que morreu:
+                // a nova começa só com a atual.
+                if let Some(shown) = self.shown.get_mut(&surface.output) {
+                    shown.previous = None;
+                }
+                // Recria o fundo se o niri ainda listar o monitor.
+                self.sync()
             }
             Message::Decoded(path, result) => {
                 self.pending.remove(&path);
