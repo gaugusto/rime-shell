@@ -123,3 +123,12 @@ journalctl --user -u rime-idle -f           # avisos e erros
 - **rime-bar**: feito (veja [`crates/rime-bar/README.md`](crates/rime-bar/README.md)). Módulos prontos: workspaces, relógio e notificações (contador da central). Próximos: janela ativa, áudio, rede, bateria, bandeja e comandos próprios.
 - **rime-bg**: feito (veja [`crates/rime-bg/README.md`](crates/rime-bg/README.md)). Próximos passos possíveis: transição suave entre imagens e um comando para pular para a próxima imagem da pasta.
 
+## Licença
+
+MIT (veja [`LICENSE`](LICENSE)).
+
+As cópias em `vendor/` (iced_layershell, iced_sessionlock e sessionlockev) vêm do
+projeto [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop),
+também MIT, com o aviso de copyright original em
+[`vendor/LICENSE-exwlshelleventloop`](vendor/LICENSE-exwlshelleventloop). As correções
+feitas aqui estão descritas em [`vendor/README.md`](vendor/README.md).
