@@ -1,0 +1,151 @@
+# CLAUDE.md
+
+Guia para o Claude Code trabalhar neste repositório. A documentação para o usuário está
+no [`README.md`](README.md) e no `README.md` de cada crate; aqui ficam o resumo, as
+convenções e o que não é óbvio lendo o código.
+
+## Como trabalhar nesse projeto
+
+A sessão principal planeja e revisa.
+A escrita de código fica com o executor.
+
+- Quebre o pedido em tarefas pequenas.
+- Tarefas independentes vão em paralelo.
+- Veio errado? Mande o executor corrigir.
+- Código direto só para ajueste de 1 ou 2 linhas.
+
+## O projeto
+
+**rime-shell**: conjunto de programas para o desktop Wayland, feitos para o
+[niri](https://github.com/YaLTeR/niri), em Rust (edição 2024) com [iced](https://iced.rs) 0.14.
+Workspace Cargo com todos os crates em `crates/*`, licença MIT.
+
+| Crate | Função | Base técnica |
+|---|---|---|
+| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta, CLI comum, ícones | feature `iced` opcional (conversões de cor/fonte) |
+| `rime-launcher` | Launcher de apps com modo dmenu (ex-rauncher) | iced_layershell, nucleo-matcher |
+| `rime-notify` | Servidor `org.freedesktop.Notifications` + central de notificações e "não perturbe" | iced_layershell, zbus (service) |
+| `rime-lock` | Bloqueio de tela (ext-session-lock-v1 + PAM) | iced_sessionlock, libpam via FFI própria (sem bindgen) |
+| `rime-idle` | Daemon de inatividade (ext-idle-notify-v1 + logind), sem interface | wayland-client, zbus, tokio — **não usa iced** |
+| `rime-bar` | Barra modular por monitor (workspaces, relógio, notificações) | iced_layershell, IPC do niri, zbus |
+| `rime-bg` | Plano de fundo por monitor (imagem ou pasta com rodízio) | iced_layershell, IPC do niri, image |
+
+Os próximos trabalhos estão em [`TODO.md`](TODO.md) (módulos da rime-bar: áudio,
+calendário, CPU/memória) e na seção "Planos por módulo" do README.
+
+## Comandos
+
+```sh
+cargo build --release                         # todos os programas
+cargo build -p rime-bar                       # um só
+cargo test --workspace                        # testes (módulos #[cfg(test)] dentro dos arquivos)
+cargo clippy --workspace --all-targets        # deve ficar sem avisos
+cargo install --path crates/rime-bar          # instala em ~/.cargo/bin
+systemctl --user restart rime-bar             # depois do install, para os que rodam como serviço
+rime-bar --check-config                       # valida .conf e cores (sai 0 sem avisos)
+```
+
+Não há testes de integração nem CI; antes de dar algo por pronto, rode `cargo test
+--workspace` e `cargo clippy --workspace --all-targets`.
+
+## Idioma e estilo
+
+- **Tudo em português do Brasil**: comentários, doc-comments, mensagens de erro e de
+  ajuda, textos da interface, `.conf`, READMEs e mensagens de commit.
+- Commits no presente, terceira pessoa, sem prefixo convencional: "Adiciona …",
+  "Corrige …".
+- Mensagens na saída de erro começam com o nome do programa (`rime-bar: …`); opção
+  desconhecida sai com código 2.
+- Ao mudar o comportamento de um programa, atualize o `README.md` do crate (e o da raiz,
+  se for algo geral) e o `.conf` padrão, que também é documentação.
+
+## Arquitetura comum (rime-core)
+
+Todo programa começa igual (veja `crates/rime-bar/src/main.rs`):
+
+1. `pub const DEFAULT_CONF: &str = include_str!("../<programa>.conf");`
+2. `rime_core::bootstrap(PROGRAM, versão, ajuda, DEFAULT_CONF)` trata as opções comuns
+   (`-c/--config`, `--check-config`, `--print-default`, `-h`, `-V`) e carrega o `.conf`
+   e a paleta. Os argumentos que sobram ficam em `startup.args`.
+3. `config::Config::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics)`
+   converte o `.conf` em tipos do programa, acumulando avisos.
+4. `startup.finish()` imprime os avisos; com `--check-config` devolve o código de saída.
+
+Regras de configuração que o código precisa respeitar:
+
+- **Camadas**: o `.conf` embutido vale primeiro e `~/.config/<programa>/<programa>.conf`
+  por cima. Valor inválido gera aviso (`arquivo:linha`) e mantém o padrão. Na primeira
+  execução, o arquivo do usuário é criado com o padrão comentado.
+- **O `.conf` padrão é a referência de chaves**: seções e chaves que não existem nele
+  geram aviso de "desconhecida". Opção nova = acrescentar no `.conf` padrão, com
+  comentário explicando.
+- **Cores só pela paleta**: os `.conf` dos programas não aceitam cor literal, só nomes
+  definidos em `~/.config/rime-shell/colors.conf` (padrão embutido:
+  `config/colors.conf`, Tokyo Night). Cor nova = entrada nova na paleta.
+- Valores comuns têm parsers em `rime_core::value` (`length`, `padding`, `integer`,
+  `boolean`, `duration`, `font_weight`, `list`). Caminhos em `rime_core::paths`
+  (respeitam `$XDG_CONFIG_HOME` e `$XDG_STATE_HOME`; estado fica em
+  `~/.local/state/<programa>/`).
+- Exceção conhecida: no `rime-idle`, as seções `[timeout.NOME]` do usuário **substituem**
+  as padrão (as chaves que faltam vêm do modelo `[timeout.*]`).
+
+## Detalhes por programa
+
+- **rime-bar**: um módulo = `src/modules/NOME.rs` (estado, `Message`, `KEYS`,
+  `from_conf`, `update`, `view`, `subscription` opcional) + variante em `Module` e
+  `ModuleMessage`, linha em `TYPES` e braço em cada `match` de `src/modules/mod.rs` +
+  seção `[module.NOME]` em `rime-bar.conf`. O módulo desenha só o conteúdo; fundo,
+  padding e fonte comuns são da barra. O estado do niri chega pelo `Context`. O cliente
+  IPC (`src/niri.rs`) desserializa só os campos usados, para tolerar eventos novos do
+  niri. O relógio acorda só na virada do minuto/segundo — evite timers de polling.
+- **rime-notify ↔ rime-bar**: interface própria `org.rimeshell.Notifications` em
+  `/org/rimeshell/Notifications` (métodos `ToggleCenter`, `OpenCenter`, `CloseCenter`,
+  `ClearHistory`, `ToggleDnd`, `EnableDnd`, `DisableDnd`, `Status`; sinal
+  `Changed(u32, bool, bool)`). A barra acompanha o sinal, sem polling.
+- **rime-notify**: renderiza com wgpu; não use `ICED_BACKEND=tiny-skia` (sem alfa, cantos
+  pretos). Estado do "não perturbe" em `~/.local/state/rime-notify/dnd`.
+- **rime-lock**: confere `/etc/pam.d/<pam-service>` antes de bloquear (senão a tela
+  nunca desbloquearia); usa só a etapa `auth`; senha num buffer fixo zerado após cada
+  tentativa. `--daemonize` só retorna após o evento `locked`; `finished` faz sair com 1.
+  `RIME_LOCK_DEBUG=1` registra teclas (só tipo e monitor) e redesenhos, nunca o conteúdo.
+- **rime-idle**: os comandos rodam com `sh -c` e herdam o PATH da sessão, que costuma
+  não ter `~/.cargo/bin` (por isso os `.conf` usam caminho completo). Segura um inibidor
+  `delay` do logind para rodar `[before-sleep]` antes da suspensão.
+- **rime-bg**: relê o `.conf` e o `colors.conf` a cada 2 s; decodifica imagens numa
+  thread; mantém a imagem anterior desenhada por 3 s após a troca (o iced envia imagens
+  grandes à GPU em segundo plano).
+
+## vendor/ (dependências corrigidas)
+
+`[patch.crates-io]` no `Cargo.toml` da raiz aponta para cópias locais, vindas de
+waycrate/exwlshelleventloop (MIT, aviso em `vendor/LICENSE-exwlshelleventloop`):
+
+- `iced_layershell` 0.19.1 e `iced_sessionlock` 0.19.1: em `src/multi_window.rs`, quando
+  o `present` do wgpu devolve `SurfaceError::Outdated`/`Lost`, esquecem o tamanho
+  guardado e pedem outro quadro (reconfiguram a swapchain). Sem isso as superfícies
+  congelavam no primeiro quadro nos monitores reais.
+- `sessionlockev` 0.19.1: expõe os eventos `locked`/`finished` do
+  `ext_session_lock_v1` pelo módulo `lock_events`.
+
+Mudanças em `vendor/` devem ser mínimas e descritas em [`vendor/README.md`](vendor/README.md).
+Remover cada cópia quando a versão oficial trouxer a correção.
+
+## Testes manuais e cuidados
+
+- **Ambiente real do usuário**: niri com dois monitores 3440x1440, escala 1 (DP-1 e
+  DP-2). Os programas de longa duração (rime-notify, rime-bar, rime-idle, rime-bg) rodam
+  como unidades do systemd do usuário (`config/systemd/`), ligadas ao `niri.service`.
+  Não os inicie em duplicata; para testar uma versão nova, prefira
+  `cargo install` + `systemctl --user restart`, ou peça ao usuário.
+- **Nunca rode `rime-lock` na sessão real** sem o usuário pedir: se travar, a sessão
+  fica bloqueada. Teste num niri aninhado: `niri -c <config mínima.kdl>` e
+  `WAYLAND_DISPLAY=wayland-2 rime-lock …`; screenshots pelo niri externo
+  (`niri msg action screenshot-window --id <id> --path …`).
+- Para testar senha errada, use `pam-service = other` numa configuração de teste (recusa
+  tudo sem contar no `faillock`). Nunca teste senha errada contra `login`.
+- O niri aninhado tem um monitor só e **não reproduz** erros de apresentação do wgpu
+  (`Outdated`). Se algo atualiza no aninhado mas congela na máquina real, suspeite da
+  swapchain/apresentação e peça um log do usuário (ex.: `RIME_LOCK_DEBUG=1`).
+- rime-notify sem mexer no servidor atual:
+  `dbus-run-session -- sh -c 'rime-notify & sleep 1; notify-send Olá Mundo; sleep 6'`.
+- Logs dos serviços: `journalctl --user -u <programa> -f`.
