@@ -19,20 +19,21 @@ use crate::style::Settings;
 
 /// Diagnóstico com `RIME_LOCK_DEBUG=1`: registra o tipo de tecla, o tamanho da senha e
 /// os desenhos por monitor na saída de erro. Nunca registra o que foi digitado.
-fn debug_enabled() -> bool {
+pub(crate) fn debug_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("RIME_LOCK_DEBUG").is_some_and(|v| !v.is_empty() && v != "0"))
 }
 
 macro_rules! debug {
     ($($arg:tt)*) => {
-        if debug_enabled() {
+        if $crate::app::debug_enabled() {
             // Sem eprintln!: ele entra em pânico se a saída de erro fechou (--daemonize).
             use std::io::Write;
             let _ = writeln!(std::io::stderr(), "rime-lock[debug] {}", format_args!($($arg)*));
         }
     };
 }
+pub(crate) use debug;
 
 /// Capacidade reservada para a senha: evita realocações, que deixariam cópias antigas
 /// (não apagadas) na memória.
@@ -48,6 +49,8 @@ pub enum Message {
     AuthDone(Outcome),
     /// LED do Caps Lock relido logo depois da tecla Caps Lock.
     CapsLed(Option<bool>),
+    /// Imagem de fundo decodificada (e desfocada) numa thread; `None` se falhou.
+    Background(Option<image::Handle>),
 }
 
 #[derive(Debug, Clone)]
@@ -146,6 +149,11 @@ impl App {
                 }
             }
             Message::CapsLed(state) => self.apply_led(state),
+            Message::Background(handle) => {
+                if handle.is_some() {
+                    self.image = handle;
+                }
+            }
             Message::Key(action) => {
                 let kind = match &action {
                     KeyAction::Text { .. } => "texto",

@@ -63,6 +63,8 @@ pub struct Settings {
     /// Imagem de `[background] image`, já conferida.
     pub image: Option<PathBuf>,
     pub dim: f32,
+    /// Desfoque da imagem, em pixels da tela (0 desliga).
+    pub blur: f32,
     pub clock: TextStyle,
     pub date: TextStyle,
     pub user: TextStyle,
@@ -148,6 +150,7 @@ impl Settings {
             rime_bg: r.boolean("background", "rime-bg", true),
             image,
             dim: r.number("background", "dim", 0.0..=1.0, 0.4),
+            blur: r.number("background", "blur", 0.0..=200.0, 0.0),
             clock: text(&mut r, "clock", 72.0),
             date: text(&mut r, "date", 18.0),
             user: text(&mut r, "user", 16.0),
@@ -233,6 +236,19 @@ mod tests {
         assert_eq!(s.locale, Locale::pt_BR);
         assert!(s.image.is_none());
         assert!(s.rime_bg);
+        assert_eq!(s.blur, 0.0);
+    }
+
+    #[test]
+    fn blur_key_is_read() {
+        let (s, d) = build("[general]\nlocale = pt_BR\n[background]\nblur = 12.5\n");
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(s.blur, 12.5);
+        for bad in ["-1", "500", "muito"] {
+            let (s, d) = build(&format!("[general]\nlocale = pt_BR\n[background]\nblur = {bad}\n"));
+            assert_eq!(d.messages().len(), 1, "{bad}: {:?}", d.messages());
+            assert_eq!(s.blur, 0.0);
+        }
     }
 
     #[test]

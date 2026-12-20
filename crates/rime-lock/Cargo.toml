@@ -12,3 +12,5 @@ iced = { workspace = true }
 iced_sessionlock = { version = "0.19", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
 libc = "0.2"
+# Decodifica e desfoca a imagem de fundo ([background] blur); a mesma versão que o iced usa.
+image = "0.25"

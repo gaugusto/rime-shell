@@ -5,6 +5,7 @@
 //! tela bloqueada: nada fica visível.
 
 mod app;
+mod background;
 mod caps;
 mod daemon;
 mod pam;
@@ -121,11 +122,30 @@ fn main() -> ExitCode {
     let background = settings.background;
     // Com a cópia pronta do rime-bg, a imagem já está decodificada no primeiro quadro;
     // com `from_path`, o iced só a decodifica ao desenhar, e o fundo aparece depois.
-    let image = settings.image.as_ref().map(|path| match rime_core::wallpaper::read_lock_cache(path) {
-        Some((w, h, rgba)) => iced::widget::image::Handle::from_rgba(w, h, rgba),
-        None => iced::widget::image::Handle::from_path(path),
+    // Com desfoque, a cópia é desfocada aqui (é rápido, sobre 1/16 dos pixels); sem ela,
+    // a imagem original é decodificada e desfocada numa thread depois de abrir o bloqueio.
+    let blur = settings.blur;
+    let mut pending = None;
+    let image = settings.image.as_ref().and_then(|path| match rime_core::wallpaper::read_lock_cache(path) {
+        Some((w, h, rgba)) if blur > 0.0 => {
+            let (w, h, rgba) = background::blurred_timed(w, h, rgba, blur);
+            Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
+        }
+        Some((w, h, rgba)) => Some(iced::widget::image::Handle::from_rgba(w, h, rgba)),
+        None if blur > 0.0 => {
+            pending = Some(path.clone());
+            None
+        }
+        None => Some(iced::widget::image::Handle::from_path(path)),
     });
-    let boot = move || App::new(settings.clone(), user.clone(), full_name.clone(), image.clone());
+    let boot = move || {
+        let app = App::new(settings.clone(), user.clone(), full_name.clone(), image.clone());
+        let task = match pending.clone() {
+            Some(path) => iced::Task::perform(background::load_blurred(path, blur), app::Message::Background),
+            None => iced::Task::none(),
+        };
+        (app, task)
+    };
     let result = iced_sessionlock::application(boot, App::update, App::view)
         .subscription(App::subscription)
         .style(move |_, _| iced::theme::Style { background_color: background, text_color: iced::Color::WHITE })

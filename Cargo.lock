@@ -3421,6 +3421,7 @@ dependencies = [
  "chrono",
  "iced",
  "iced_sessionlock",
+ "image",
  "libc",
  "rime-core",
 ]

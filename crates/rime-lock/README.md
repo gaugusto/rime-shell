@@ -76,6 +76,14 @@ registrado.
   decodificada e no tamanho da tela), então aparece junto com o campo de senha e o
   relógio. Sem cópia válida, a imagem é decodificada no primeiro desenho e pode aparecer
   um pouco depois.
+- `[background] blur`: desfoque da imagem, em pixels da tela (`0`, o padrão, desliga).
+  Para ficar barato, a imagem é reduzida a 1/4 em cada dimensão e desfocada com raio
+  proporcional; o desfoque esconde a ampliação ao cobrir a tela, e a textura enviada à
+  GPU fica 16 vezes menor. Com a cópia do rime-bg, o desfoque é feito antes de bloquear
+  (cerca de 40 ms numa tela 3440x1440, em `--release`) e o fundo aparece junto com o
+  resto. Sem a cópia, a imagem original é decodificada e desfocada em segundo plano: a
+  tela bloqueia na hora, só com a cor, e o fundo aparece depois. Com `RIME_LOCK_DEBUG=1`,
+  o tempo do desfoque vai para a saída de erro.
 - `[input] border-*`: a cor da borda indica o estado (vazio, digitando, conferindo, erro).
 - `[input] key-highlight` / `delete-highlight` / `feedback`: a cada tecla a borda acende
   (uma cor ao digitar, outra ao apagar) e a bolinha nova salta e encolhe; `feedback = 0` desliga.
