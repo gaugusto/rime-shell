@@ -3410,6 +3410,7 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "iced_layershell",
+ "image",
  "nucleo-matcher",
  "rime-core",
 ]

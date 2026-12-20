@@ -11,3 +11,5 @@ iced = { workspace = true }
 # Superfície layer-shell em tela cheia: escurece a tela atrás do painel.
 iced_layershell = { version = "0.19", default-features = false }
 nucleo-matcher = { workspace = true }
+# Decodifica os ícones raster fora da interface (o iced já depende dela, com os mesmos formatos).
+image = "0.25"

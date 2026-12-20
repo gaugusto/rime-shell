@@ -50,10 +50,14 @@ pub enum Message {
     Ignore,
     /// Quadro da animação de escurecer.
     Frame,
-    IconsLoaded(Vec<Option<Icon>>),
+    IconsLoaded(Vec<Option<IconHandle>>),
 }
 
-enum IconHandle {
+/// Ícone pronto para desenhar. Os raster já vêm decodificados (RGBA): o iced_wgpu carrega
+/// `Handle::Rgba` no mesmo quadro, enquanto um handle de caminho vai para um worker e só
+/// aparece quadros depois dos SVG.
+#[derive(Debug, Clone)]
+pub enum IconHandle {
     Svg(svg::Handle),
     Raster(image::Handle),
 }
@@ -84,6 +88,33 @@ pub fn window_size(cfg: &Config, style: &Style) -> Size {
 /// Fonte padrão definida pelo tema (`[window] font`; vazio = sans-serif do fontconfig).
 pub fn base_font(style: &Style) -> Font {
     rime_core::iced_ext::font(style.window.font_family.as_deref())
+}
+
+/// Prepara um ícone: SVG por caminho (o renderizador já o carrega no mesmo quadro); raster
+/// decodificado e reduzido a `size`. Arquivo ilegível = sem ícone, como um ícone ausente.
+fn load_icon(icon: Icon, size: u32) -> Option<IconHandle> {
+    match icon {
+        Icon::Svg(p) => Some(IconHandle::Svg(svg::Handle::from_path(p))),
+        Icon::Raster(p) => {
+            let img = ::image::ImageReader::open(&p).ok()?.with_guessed_format().ok()?.decode().ok()?;
+            let img = fit_icon(img.into_rgba8(), size);
+            let (w, h) = img.dimensions();
+            Some(IconHandle::Raster(image::Handle::from_rgba(w, h, img.into_raw())))
+        }
+    }
+}
+
+/// Reduz a imagem para caber em `size`×`size`, mantendo a proporção. Imagens menores ficam
+/// como estão (ampliar não ganha nitidez e o widget já escala).
+fn fit_icon(img: ::image::RgbaImage, size: u32) -> ::image::RgbaImage {
+    let (w, h) = img.dimensions();
+    if w <= size && h <= size {
+        return img;
+    }
+    let scale = size as f32 / w.max(h) as f32;
+    let nw = ((w as f32 * scale).round() as u32).clamp(1, size);
+    let nh = ((h as f32 * scale).round() as u32).clamp(1, size);
+    ::image::imageops::resize(&img, nw, nh, ::image::imageops::FilterType::CatmullRom)
 }
 
 fn to_border(b: style::Border, radius: f32) -> Border {
@@ -121,10 +152,16 @@ impl App {
         let mut tasks = vec![operation::focus(SEARCH_ID)];
         if let (true, Source::Apps(entries)) = (cfg.icons, &source) {
             let names: Vec<Option<String>> = entries.iter().map(|e| e.icon.clone()).collect();
+            // Tamanho desenhado, em pixels inteiros (a escala do usuário é 1).
+            let size = (style.icon_size.ceil() as u32).max(1);
+            // O executor tokio do iced roda o futuro numa thread do runtime, fora da interface.
             tasks.push(Task::perform(
                 async move {
                     let finder = IconFinder::new();
-                    names.into_iter().map(|n| n.and_then(|n| finder.find(&n))).collect()
+                    names
+                        .into_iter()
+                        .map(|n| n.and_then(|n| finder.find(&n)).and_then(|i| load_icon(i, size)))
+                        .collect()
                 },
                 Message::IconsLoaded,
             ));
@@ -172,17 +209,7 @@ impl App {
                 }
             }
             Message::Ignore | Message::Frame => {}
-            Message::IconsLoaded(icons) => {
-                self.icons = icons
-                    .into_iter()
-                    .map(|icon| {
-                        icon.map(|i| match i {
-                            Icon::Svg(p) => IconHandle::Svg(svg::Handle::from_path(p)),
-                            Icon::Raster(p) => IconHandle::Raster(image::Handle::from_path(p)),
-                        })
-                    })
-                    .collect();
-            }
+            Message::IconsLoaded(icons) => self.icons = icons,
             // Mensagens de controle da superfície são tratadas pelo iced_layershell.
             _ => {}
         }
@@ -486,5 +513,27 @@ fn handle_event(event: Event, _status: event::Status, _window: window::Id) -> Op
             }
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_icon;
+    use ::image::RgbaImage;
+
+    #[test]
+    fn reduz_icone_grande() {
+        assert_eq!(fit_icon(RgbaImage::new(256, 256), 48).dimensions(), (48, 48));
+    }
+
+    #[test]
+    fn mantem_icone_pequeno() {
+        assert_eq!(fit_icon(RgbaImage::new(16, 16), 48).dimensions(), (16, 16));
+    }
+
+    #[test]
+    fn mantem_proporcao() {
+        assert_eq!(fit_icon(RgbaImage::new(200, 100), 48).dimensions(), (48, 24));
+        assert_eq!(fit_icon(RgbaImage::new(1000, 1), 48).dimensions(), (48, 1));
     }
 }
