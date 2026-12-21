@@ -89,7 +89,13 @@ Clicar num tema grava a escolha (`set_theme`) e fecha o menu. Erro na troca vai 
 `rime-bar --next-theme` troca para o próximo tema, na ordem alfabética da lista do menu, voltando
 ao primeiro depois do último (se o tema atual não existir na lista, vai para o primeiro). Imprime o
 nome escolhido e sai, sem abrir a barra nem ler o `.conf`. As barras em execução recarregam as
-cores sozinhas. Um atalho no niri:
+cores sozinhas.
+
+Depois da troca, mostra uma notificação com o nome do tema (título `Tema`, ícone
+`preferences-desktop-theme`, 2 s), pelo D-Bus da sessão. Apertos seguidos substituem a notificação
+anterior (mesma tag `rime-shell-tema`), em vez de empilhar. Se o D-Bus ou o servidor de
+notificações não responder em 2 s, a troca vale mesmo assim: o aviso vai para o stderr e o programa
+sai com 0. Um atalho no niri:
 
 ```kdl
 Mod+T hotkey-overlay-title="Próximo tema" { spawn "rime-bar" "--next-theme"; }

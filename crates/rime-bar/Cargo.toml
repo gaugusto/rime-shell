@@ -14,7 +14,8 @@ iced_layershell = { version = "0.19", default-features = false }
 chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["net", "io-util", "time", "macros"] }
+# rt: runtime current_thread do --next-theme (notificação de troca de tema).
+tokio = { version = "1", features = ["net", "io-util", "time", "macros", "rt"] }
 # Módulo notifications: fala com o rime-notify pelo D-Bus da sessão.
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 # Módulo audio: conexão com o servidor PulseAudio (ou pipewire-pulse) pela libpulse.

@@ -7,6 +7,7 @@ mod app;
 mod config;
 mod modules;
 mod niri;
+mod theme_notify;
 
 use std::process::ExitCode;
 
@@ -35,7 +36,8 @@ CONFIGURAÇÃO:
     ~/.config/rime-bar/rime-bar.conf  (veja --print-default)
 
 OUTRAS OPÇÕES:
-    --next-theme    Troca para o próximo tema (em ordem alfabética, com volta) e sai
+    --next-theme    Troca para o próximo tema (em ordem alfabética, com volta), mostra
+                    o nome numa notificação e sai
 
 {}",
         types.join(", "),
@@ -49,6 +51,10 @@ fn main() -> ExitCode {
         return match rime_core::theme::next_theme() {
             Ok(name) => {
                 println!("{name}");
+                // Sem notificação o tema já trocou: só avisa e sai com 0.
+                if let Err(e) = theme_notify::notify_theme(&name) {
+                    eprintln!("{PROGRAM}: não foi possível mostrar a notificação: {e}");
+                }
                 ExitCode::SUCCESS
             }
             Err(e) => {
