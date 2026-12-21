@@ -85,8 +85,8 @@ registrado.
   tela bloqueia na hora, só com a cor, e o fundo aparece depois. Com `RIME_LOCK_DEBUG=1`,
   o tempo do desfoque vai para a saída de erro.
 - `[input] border-*`: a cor da borda indica o estado (vazio, digitando, conferindo, erro).
-- `[input] key-highlight` / `delete-highlight` / `feedback`: a cada tecla a borda acende
-  (uma cor ao digitar, outra ao apagar) e a bolinha nova salta e encolhe; `feedback = 0` desliga.
+- `[input] key-highlight` / `feedback`: a cada tecla digitada, a bolinha nova nasce maior na
+  cor `key-highlight` e volta ao tamanho e à cor normais; `feedback = 0` desliga.
 - `[input] shake` / `shake-distance`: duração e deslocamento do tremor; `shake = 0` desliga.
 - `[general] show-caps-lock` e `[message] warning`: aviso de Caps Lock e a cor dele.
 

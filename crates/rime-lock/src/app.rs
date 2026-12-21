@@ -62,13 +62,6 @@ pub enum KeyAction {
     Submit,
 }
 
-/// Última tecla, para a animação de resposta (brilho na borda, salto da bolinha nova).
-#[derive(Debug, Clone, Copy)]
-struct Feedback {
-    at: Instant,
-    typed: bool,
-}
-
 #[derive(Debug, Clone, PartialEq)]
 enum Status {
     Idle,
@@ -83,7 +76,8 @@ pub struct App {
     password: String,
     status: Status,
     failures: u32,
-    feedback: Option<Feedback>,
+    /// Última tecla digitada, para o salto da bolinha nova.
+    feedback: Option<Instant>,
     /// Início do tremor do campo (senha errada).
     shake: Option<Instant>,
     /// Estado do Caps Lock, se conhecido.
@@ -207,21 +201,16 @@ impl App {
                 if self.password.len() + t.len() <= PASSWORD_CAPACITY {
                     self.password.push_str(&t);
                 }
-                self.start_feedback(true);
+                self.start_feedback();
                 if matches!(self.status, Status::Failed(_)) {
                     self.status = Status::Idle;
                 }
             }
             KeyAction::Backspace => {
-                if self.password.pop().is_some() {
-                    self.start_feedback(false);
-                }
+                self.password.pop();
             }
             KeyAction::Clear => {
-                if !self.password.is_empty() {
-                    pam::wipe(&mut self.password);
-                    self.start_feedback(false);
-                }
+                pam::wipe(&mut self.password);
             }
             KeyAction::Submit => {
                 if self.password.is_empty() {
@@ -294,17 +283,17 @@ impl App {
             .unwrap_or(0.0)
     }
 
-    fn start_feedback(&mut self, typed: bool) {
+    fn start_feedback(&mut self) {
         if !self.s.input.feedback.is_zero() {
-            self.feedback = Some(Feedback { at: Instant::now(), typed });
+            self.feedback = Some(Instant::now());
         }
     }
 
-    /// Andamento da animação de 0 (tecla agora) a 1 (fim); `None` fora dela.
-    fn feedback_progress(&self) -> Option<(f32, bool)> {
-        let fb = self.feedback?;
-        let t = fb.at.elapsed().as_secs_f32() / self.s.input.feedback.as_secs_f32();
-        (t < 1.0).then_some((t, fb.typed))
+    /// Andamento da animação do salto da bolinha, de 0 (tecla agora) a 1 (fim); `None` fora dela.
+    fn feedback_progress(&self) -> Option<f32> {
+        let at = self.feedback?;
+        let t = at.elapsed().as_secs_f32() / self.s.input.feedback.as_secs_f32();
+        (t < 1.0).then_some(t)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -411,11 +400,11 @@ impl App {
                 dots = dots.push(dot(d, i.foreground));
             }
             let (size, color) = match progress {
-                Some((t, true)) => {
+                Some(t) => {
                     let k = 1.0 - fade(t);
                     ((d * (1.0 + 0.8 * k)).round(), mix(i.foreground, i.key_highlight, k))
                 }
-                _ => (d, i.foreground),
+                None => (d, i.foreground),
             };
             dots.push(dot(size, color)).into()
         };
@@ -426,16 +415,7 @@ impl App {
             Status::Idle if !self.password.is_empty() => i.border_focus,
             Status::Idle => i.border,
         };
-        // A borda acende na cor da tecla (digitar ou apagar) e volta à cor do estado.
-        let (border_color, extra) = match progress {
-            Some((t, typed)) => {
-                let k = 1.0 - fade(t);
-                let flash = if typed { i.key_highlight } else { i.delete_highlight };
-                (mix(base, flash, k), k)
-            }
-            None => (base, 0.0),
-        };
-        let (background, radius, width) = (i.background, i.radius, i.border_width + extra);
+        let (background, radius) = (i.background, i.radius);
         container(content)
             .width(i.width)
             .height(i.height)
@@ -444,7 +424,7 @@ impl App {
             .clip(true)
             .style(move |_: &Theme| container::Style {
                 background: Some(Background::Color(background)),
-                border: Border { color: border_color, width, radius: radius.into() },
+                border: Border { color: base, width: i.border_width, radius: radius.into() },
                 ..Default::default()
             })
             .into()
