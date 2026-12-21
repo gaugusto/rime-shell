@@ -60,6 +60,8 @@ pub struct Theme {
     icon_color: Color,
     /// Tema selecionado (marcado com ✓ no menu).
     current: String,
+    /// Menu aberto: a barra liga e desliga pelo `set_open` ao abrir e fechar o menu.
+    open: bool,
     menu_width: f32,
     menu_radius: f32,
     menu_background: Color,
@@ -80,6 +82,7 @@ impl Theme {
             icon_size: r.length_opt(section, "icon-size").unwrap_or(common.font_size + 3.0).max(6.0),
             icon_color: color(r, "foreground", foreground),
             current: rime_core::theme::current_theme(),
+            open: false,
             menu_width: r.length(section, "menu-width", 180.0).max(40.0),
             menu_radius: r.length(section, "menu-radius", 6.0),
             menu_background: color(r, "menu-background", Color::BLACK),
@@ -94,6 +97,21 @@ impl Theme {
     /// Relê o tema selecionado (depois de uma troca ou recarga das cores).
     pub fn set_current(&mut self, name: String) {
         self.current = name;
+    }
+
+    /// Liga ou desliga o menu aberto (a barra chama ao abrir e ao fechar o menu).
+    pub fn set_open(&mut self, open: bool) {
+        self.open = open;
+    }
+
+    /// Selecionado enquanto o menu de temas está aberto.
+    pub fn selected(&self) -> bool {
+        self.open
+    }
+
+    /// Na recarga das cores o módulo é refeito; o menu aberto continua aberto.
+    pub fn adopt_state(&mut self, old: &Theme) {
+        self.open = old.open;
     }
 
     /// O clique é tratado pela barra (que abre o menu); nada muda no módulo.

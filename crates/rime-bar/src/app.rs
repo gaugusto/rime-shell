@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use iced::widget::{container, mouse_area, row, Row, Space};
-use iced::{alignment, keyboard, Alignment, Border, Element, Length, Padding, Subscription, Task};
+use iced::widget::{container, mouse_area, row, Row, Space, Stack};
+use iced::{alignment, keyboard, Alignment, Border, Color, Element, Length, Padding, Subscription, Task};
 use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::to_layer_message;
 use rime_core::{theme as themes, Conf, Diagnostics, Palette};
@@ -100,7 +100,8 @@ impl App {
         match message {
             Message::WindowClosed(id) => {
                 if self.menu.as_ref().is_some_and(|m| m.id == id) {
-                    self.menu = None; // o compositor fechou o menu (monitor sumiu, por exemplo)
+                    // O compositor fechou o menu (monitor sumiu, por exemplo).
+                    let _ = self.take_menu();
                 }
                 // Fechamentos pedidos pelo próprio app (RemoveWindow) já tiraram o id de
                 // `surfaces`; só o que ainda consta aqui é uma queda externa (monitor que sumiu).
@@ -180,6 +181,7 @@ impl App {
         // Relê os temas ao abrir: temas novos na pasta aparecem sem reiniciar a barra.
         let current = themes::current_theme();
         theme.set_current(current.clone());
+        theme.set_open(true);
         let menu = Menu { id: IcedId::unique(), module, themes: themes::list_themes().into_iter().map(theme::ThemeEntry::load).collect(), current };
         let settings = NewLayerShellSettings {
             size: Some((0, 0)),
@@ -201,10 +203,19 @@ impl App {
     }
 
     fn close_menu(&mut self) -> Task<Message> {
-        match self.menu.take() {
+        match self.take_menu() {
             Some(menu) => Task::done(Message::RemoveWindow(menu.id)),
             None => Task::none(),
         }
+    }
+
+    /// Tira o menu aberto (se houver) e desmarca o módulo de tema que o abriu.
+    fn take_menu(&mut self) -> Option<Menu> {
+        let menu = self.menu.take()?;
+        if let Some(theme) = self.config.modules.get_mut(menu.module).and_then(Module::as_theme_mut) {
+            theme.set_open(false);
+        }
+        Some(menu)
     }
 
     /// Cria barras para monitores novos e remove as de monitores que sumiram.
@@ -269,7 +280,13 @@ impl App {
         let ctx = Context { output: &surface.output, niri: &self.niri, font: bar.font };
         let part = |indices: &[usize]| -> Row<'_, Message> {
             indices.iter().fold(row![].spacing(bar.spacing).align_y(Alignment::Center).height(Length::Fill), |r, &i| {
-                r.push(self.config.modules[i].view(&ctx).map(move |m| Message::Module(i, m)))
+                let module = &self.config.modules[i];
+                let element = module.view(&ctx).map(move |m| Message::Module(i, m));
+                let element = match bar.selected_underline {
+                    Some(color) if module.selected() => Self::underlined(element, color, bar.selected_underline_width),
+                    _ => element,
+                };
+                r.push(element)
             })
         };
         let layout = &self.config.layout;
@@ -295,6 +312,17 @@ impl App {
                 ..container::Style::default()
             })
             .into()
+    }
+
+    /// Sublinhado sob um módulo selecionado: uma linha sobreposta à base do módulo. Fica por
+    /// cima (no `Stack`), então não muda o tamanho nem a posição de nada na barra.
+    fn underlined(content: Element<'_, Message>, color: Color, width: f32) -> Element<'_, Message> {
+        // A cor vai no container da linha (altura `width`), não no que ocupa o módulo inteiro.
+        let rule = container(Space::new().width(Length::Fill).height(width))
+            .width(Length::Fill)
+            .style(move |_| container::Style { background: Some(color.into()), ..container::Style::default() });
+        let line = container(rule).width(Length::Fill).height(Length::Fill).align_y(alignment::Vertical::Bottom);
+        Stack::with_children([content, line.into()]).into()
     }
 
     /// Superfície do menu: tela cheia e transparente. O painel fica encostado na borda da

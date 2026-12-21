@@ -38,6 +38,10 @@ pub struct Bar {
     pub spacing: f32,
     pub font: Font,
     pub font_size: f32,
+    /// Cor do sublinhado sob o módulo selecionado (`None` = sem sublinhado).
+    pub selected_underline: Option<Color>,
+    /// Espessura do sublinhado, em pixels.
+    pub selected_underline_width: f32,
 }
 
 /// Índices em `Config::modules`, por parte da barra.
@@ -79,6 +83,8 @@ impl Config {
             spacing: r.length(b, "spacing", 8.0),
             font: iced_ext::font(conf.get(b, "font")),
             font_size: r.length(b, "font-size", 13.0).max(6.0),
+            selected_underline: selected_underline(conf, &mut r, palette),
+            selected_underline_width: r.length(b, "selected-underline-width", 2.0),
         };
 
         let mut modules: Vec<Module> = Vec::new();
@@ -107,6 +113,15 @@ impl Config {
         }
         validate_module_sections(conf, r.diag);
         Self { bar, layout, modules }
+    }
+}
+
+/// `selected-underline`: ausente = a cor `accent`; vazia = sem sublinhado; senão, um nome da
+/// paleta.
+fn selected_underline(conf: &Conf, r: &mut Reader, palette: &Palette) -> Option<Color> {
+    match conf.get("bar", "selected-underline") {
+        None => palette.get("accent").map(Into::into),
+        Some(_) => r.color_opt("bar", "selected-underline").map(Into::into),
     }
 }
 
@@ -170,6 +185,24 @@ mod tests {
         assert!(diag.is_empty(), "{:?}", diag.messages());
         assert_eq!(config.modules.len(), 5);
         assert_eq!((config.layout.left.len(), config.layout.center.len(), config.layout.right.len()), (1, 1, 3));
+    }
+
+    #[test]
+    fn selected_underline_keys() {
+        let (config, diag) = load("");
+        assert!(config.bar.selected_underline.is_some(), "padrão: accent");
+        assert_eq!(config.bar.selected_underline_width, 2.0);
+        assert!(diag.is_empty(), "{:?}", diag.messages());
+
+        let (config, diag) = load("[bar]\nselected-underline = \"\"\nselected-underline-width = 4\n");
+        assert!(config.bar.selected_underline.is_none(), "vazio desliga");
+        assert_eq!(config.bar.selected_underline_width, 4.0);
+        assert!(diag.is_empty(), "{:?}", diag.messages());
+
+        // Valor inválido: aviso, e o sublinhado mantém o padrão (accent).
+        let (config, diag) = load("[bar]\nselected-underline = nao-existe\n");
+        assert!(config.bar.selected_underline.is_some());
+        assert!(diag.messages().join("\n").contains("nao-existe"), "{:?}", diag.messages());
     }
 
     #[test]

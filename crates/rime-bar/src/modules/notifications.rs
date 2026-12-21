@@ -10,14 +10,13 @@ use std::time::Duration;
 use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{container, mouse_area, row, svg, text};
-use iced::{mouse, Border, Color, Element, Subscription, Task};
+use iced::{mouse, Color, Element, Subscription, Task};
 use rime_core::reader::Reader;
 use zbus::Connection;
 
 use super::{Common, Context};
 
-pub const KEYS: &[&str] =
-    &["icon-size", "show-zero", "unread-foreground", "offline-foreground", "open-background", "dnd-foreground"];
+pub const KEYS: &[&str] = &["icon-size", "show-zero", "unread-foreground", "offline-foreground", "dnd-foreground"];
 
 /// Sino desenhado aqui (não depende do tema de ícones); a cor vem do `.conf`.
 const BELL: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2.5a1.5 1.5 0 0 0-1.5 1.5v.7A6.5 6.5 0 0 0 5.5 11v4.2l-1.8 2.2V19h16.6v-1.6l-1.8-2.2V11a6.5 6.5 0 0 0-5-6.3V4A1.5 1.5 0 0 0 12 2.5zM9.6 20.2a2.4 2.4 0 0 0 4.8 0z"/></svg>"#;
@@ -78,7 +77,6 @@ pub struct Notifications {
     show_zero: bool,
     unread: Color,
     offline: Color,
-    open_background: Option<Color>,
     dnd: Color,
     conn: Option<Connection>,
     status: Option<State>,
@@ -93,12 +91,16 @@ impl Notifications {
             show_zero: r.boolean(section, "show-zero", false),
             unread: r.color_opt(section, "unread-foreground").map(Into::into).unwrap_or(common.foreground),
             offline: r.color_opt(section, "offline-foreground").map(Into::into).unwrap_or(common.foreground),
-            open_background: r.color_opt(section, "open-background").map(Into::into),
             dnd: r.color_opt(section, "dnd-foreground").map(Into::into).unwrap_or(common.foreground),
             common,
             conn: None,
             status: None,
         }
+    }
+
+    /// Selecionado enquanto a central do rime-notify está aberta (vale para todas as barras).
+    pub fn selected(&self) -> bool {
+        self.status.is_some_and(|s| s.open)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -133,7 +135,7 @@ impl Notifications {
     }
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
-        let State { count, open, dnd } = self.status.unwrap_or_default();
+        let State { count, dnd, .. } = self.status.unwrap_or_default();
         let color = match self.status {
             None => self.offline,
             Some(_) if dnd => self.dnd,
@@ -149,14 +151,7 @@ impl Notifications {
         if self.status.is_some() && (count > 0 || self.show_zero) {
             content = content.push(text(count.to_string()).size(self.common.font_size).font(ctx.font).color(color));
         }
-        let background = self.open_background.filter(|_| open);
-        let radius = self.common.radius;
-        let inner = container(content).padding([0, 2]).style(move |_| container::Style {
-            background: background.map(Into::into),
-            border: Border { radius: radius.into(), ..Border::default() },
-            ..container::Style::default()
-        });
-        let area = mouse_area(inner);
+        let area = mouse_area(container(content).padding([0, 2]));
         if self.status.is_some() {
             area.on_press(Message::Toggle)
                 .on_right_press(Message::Clear)

@@ -138,6 +138,17 @@ impl Module {
         }
     }
 
+    /// Se o módulo está "selecionado" (com o painel dele aberto): a barra desenha um
+    /// sublinhado sob ele. Todo tipo novo informa isso aqui; o padrão é `false`.
+    pub fn selected(&self) -> bool {
+        match self {
+            Module::Audio(_) | Module::Workspaces(_) => false,
+            Module::Clock(m) => m.selected(),
+            Module::Notifications(m) => m.selected(),
+            Module::Theme(m) => m.selected(),
+        }
+    }
+
     pub fn subscription(&self) -> Subscription<ModuleMessage> {
         match self {
             Module::Audio(m) => m.subscription().map(ModuleMessage::Audio),
@@ -154,6 +165,7 @@ impl Module {
             (Module::Audio(new), Module::Audio(old)) => new.adopt_state(old),
             (Module::Clock(new), Module::Clock(old)) => new.adopt_state(old),
             (Module::Notifications(new), Module::Notifications(old)) => new.adopt_state(old),
+            (Module::Theme(new), Module::Theme(old)) => new.adopt_state(old),
             (Module::Workspaces(new), Module::Workspaces(old)) => new.adopt_state(old),
             _ => {}
         }

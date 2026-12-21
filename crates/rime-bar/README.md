@@ -7,7 +7,8 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 ## Configuração
 
 - `[bar]`: posição (em cima ou embaixo), camada, altura, margem (barra flutuante),
-  monitores, cores, borda, cantos, fonte.
+  monitores, cores, borda, cantos, fonte e o sublinhado do módulo selecionado
+  (`selected-underline`, `selected-underline-width`).
 - `[layout]`: `left`, `center` e `right`, cada um com uma lista de módulos. O centro fica
   centralizado de verdade, mesmo com laterais de tamanhos diferentes.
 - `[module.NOME]`: uma instância de módulo. `type` diz qual é o módulo (se omitido, é o
@@ -22,8 +23,24 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 | `workspaces` | Workspaces do niri (do monitor da barra ou de todos), com cores para foco, visível, vazio e urgente | clique foca; rolar troca para o vizinho |
 | `audio` | Ícone de alto-falante (com ondas conforme o nível; riscado no mudo, em 0 ou sem servidor) e o volume da saída padrão em porcentagem (`format`) | rolar muda o volume (`step`); clique esquerdo alterna o mudo; clique direito roda `right-click` (padrão `pavucontrol`) |
 | `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique esquerdo roda `left-click` (padrão: `rime-calendar`); clique direito alterna para `format-alt` |
-| `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`) e com a central aberta (`open-background`); sino cortado com o "não perturbe" (`dnd-foreground`) | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
-| `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓ | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
+| `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`); sino cortado com o "não perturbe" (`dnd-foreground`); sublinhado com a central aberta | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
+| `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓; sublinhado com o menu aberto | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
+
+### Módulo selecionado
+
+Um módulo fica *selecionado* enquanto o painel dele está aberto: o relógio com o
+rime-calendar, o sino com a central do rime-notify e o tema com o menu de temas. O
+`workspaces` e o `audio` não têm painel, então nunca ficam selecionados. A barra desenha um
+sublinhado (`selected-underline`, cor da paleta, padrão `accent`; vazio desliga) com a
+espessura `selected-underline-width` (padrão 2 px), sobreposto à base do módulo. Ele não muda o
+tamanho nem a posição de nada: a barra não se mexe quando o sublinhado aparece.
+
+Como o calendário e a central são únicos na sessão, o sublinhado do relógio aparece em todas
+as barras enquanto o calendário está aberto, e não só na do monitor clicado (o nome D-Bus não
+diz em qual monitor ele abriu). O mesmo vale para o sino com a central aberta.
+
+O relógio acompanha o nome `org.rimeshell.Calendar` no D-Bus da sessão (`NameOwnerChanged`,
+sem polling): o rime-calendar só possui esse nome enquanto está aberto.
 
 ### Menu de temas
 
@@ -101,6 +118,9 @@ Teste de leitura contra o servidor real (não altera o volume): `cargo test -p r
 2. Em `src/modules/mod.rs`: uma variante em `Module` e `ModuleMessage`, uma linha em `TYPES`
    e um braço em cada `match`.
 3. Uma seção `[module.NOME]` com as opções padrão em `rime-bar.conf`.
+4. Um método `selected(&self) -> bool` no módulo, com um braço em `Module::selected`. O padrão
+   é `false`: só fica `true` quando o módulo tem um painel próprio aberto (a barra desenha o
+   sublinhado sob ele).
 
 O estado do niri (workspaces) chega a todos os módulos pelo `Context`. O cliente do IPC
 (`src/niri.rs`) lê só os campos que usa, então continua funcionando quando o niri ganha

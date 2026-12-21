@@ -5,9 +5,11 @@ use std::time::Duration;
 
 use chrono::format::{Item, StrftimeItems};
 use chrono::{Local, Locale, Timelike};
+use iced::futures::{SinkExt, Stream, StreamExt};
 use iced::widget::{mouse_area, text};
 use iced::{mouse, Element, Subscription, Task};
 use rime_core::reader::Reader;
+use zbus::names::BusName;
 
 use super::{spawn, Common, Context};
 
@@ -16,6 +18,13 @@ pub const KEYS: &[&str] = &["format", "format-alt", "locale", "left-click"];
 const DEFAULT_FORMAT: &str = "%a %d %b  %H:%M";
 const DEFAULT_LEFT_CLICK: &str = "rime-calendar --output {output}";
 
+/// Nome D-Bus, objeto e interface do rime-calendar. Ele só possui o nome enquanto está aberto
+/// (veja `crates/rime-calendar/src/dbus.rs`), então o nome dono diz se o calendário está aberto.
+const CALENDAR_NAME: &str = "org.rimeshell.Calendar";
+const CALENDAR_PATH: &str = "/org/rimeshell/Calendar";
+const CALENDAR_INTERFACE: &str = "org.rimeshell.Calendar";
+const RETRY: Duration = Duration::from_secs(3);
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Tick,
@@ -23,6 +32,8 @@ pub enum Message {
     Toggle,
     /// Clique esquerdo: roda `left-click` no monitor `output` (a barra que foi clicada).
     Launch { output: String },
+    /// O calendário abriu (`true`) ou fechou (`false`), pelo D-Bus.
+    Calendar(bool),
 }
 
 pub struct Clock {
@@ -34,6 +45,8 @@ pub struct Clock {
     left_click: Option<String>,
     alt: bool,
     text: String,
+    /// O rime-calendar está aberto (selecionado: sublinhado na barra).
+    calendar_open: bool,
 }
 
 /// Com que frequência o texto muda, para acordar só quando precisa.
@@ -72,6 +85,7 @@ impl Clock {
             left_click,
             alt: false,
             text: String::new(),
+            calendar_open: false,
         };
         clock.refresh();
         clock
@@ -81,7 +95,13 @@ impl Clock {
     /// continua valendo (se o novo `.conf` ainda tiver `format-alt`).
     pub fn adopt_state(&mut self, old: &Clock) {
         self.alt = old.alt && self.format_alt.is_some();
+        self.calendar_open = old.calendar_open;
         self.refresh();
+    }
+
+    /// Selecionado enquanto o rime-calendar está aberto (em qualquer monitor).
+    pub fn selected(&self) -> bool {
+        self.calendar_open
     }
 
     fn current_format(&self) -> &str {
@@ -98,6 +118,7 @@ impl Clock {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Tick => {}
+            Message::Calendar(open) => self.calendar_open = open,
             Message::Toggle => self.alt = !self.alt && self.format_alt.is_some(),
             Message::Launch { output } => {
                 if let Some(template) = &self.left_click {
@@ -126,8 +147,45 @@ impl Clock {
 
     pub fn subscription(&self) -> Subscription<Message> {
         let precision = if has_seconds(self.current_format()) { Precision::Second } else { Precision::Minute };
-        Subscription::run_with(precision, ticks).map(|()| Message::Tick)
+        Subscription::batch([
+            Subscription::run_with(precision, ticks).map(|()| Message::Tick),
+            Subscription::run(calendar_watch).map(Message::Calendar),
+        ])
     }
+}
+
+/// Acompanha o nome `org.rimeshell.Calendar` no D-Bus da sessão: envia `true` quando alguém o
+/// possui e `false` quando solta. Sem polling: o aviso vem do `NameOwnerChanged`. Se o D-Bus
+/// cair, envia `false` e tenta de novo.
+fn calendar_watch() -> impl Stream<Item = bool> {
+    iced::stream::channel(4, async move |mut out: iced::futures::channel::mpsc::Sender<bool>| {
+        let mut last_error = None;
+        loop {
+            if let Err(e) = follow_calendar(&mut out).await {
+                let e = e.to_string();
+                if last_error.as_ref() != Some(&e) {
+                    eprintln!("{}: relógio: calendário: {e}; tentando de novo…", crate::PROGRAM);
+                    last_error = Some(e);
+                }
+            }
+            let _ = out.send(false).await;
+            tokio::time::sleep(RETRY).await;
+        }
+    })
+}
+
+async fn follow_calendar(out: &mut iced::futures::channel::mpsc::Sender<bool>) -> zbus::Result<()> {
+    let conn = zbus::Connection::session().await?;
+    let proxy = zbus::Proxy::new(&conn, CALENDAR_NAME, CALENDAR_PATH, CALENDAR_INTERFACE).await?;
+    // Assina antes de perguntar: uma troca entre as duas chamadas não se perde.
+    let mut owner = proxy.receive_owner_changed().await?;
+    let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
+    let open = dbus.name_has_owner(BusName::try_from(CALENDAR_NAME)?).await?;
+    let _ = out.send(open).await;
+    while let Some(new_owner) = owner.next().await {
+        let _ = out.send(new_owner.is_some()).await;
+    }
+    Ok(())
 }
 
 /// Um tique no começo de cada segundo ou minuto (alinhado ao relógio, não ao início do programa).
@@ -228,12 +286,19 @@ mod tests {
             left_click: None,
             alt,
             text: String::new(),
+            calendar_open: false,
         };
         let old = clock(Some("%d/%m/%Y"), true);
         let mut new = clock(Some("%d/%m/%Y"), false);
         new.adopt_state(&old);
         assert!(new.alt, "o formato alternativo sobrevive à recarga");
         assert!(!new.text.is_empty());
+        // O calendário aberto também sobrevive à recarga das cores.
+        let mut open = clock(None, false);
+        open.calendar_open = true;
+        let mut reloaded = clock(None, false);
+        reloaded.adopt_state(&open);
+        assert!(reloaded.selected());
         // Sem format-alt no novo .conf, volta ao formato padrão.
         let mut gone = clock(None, false);
         gone.adopt_state(&old);
