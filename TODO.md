@@ -4,8 +4,8 @@
 
 - [x] Módulo de áudio: volume e mudo da saída padrão; rolar muda o volume, clique
       alterna o mudo.
-- [ ] Módulo de calendário: calendário do mês num painel ao clicar (junto do relógio
-      ou como módulo próprio).
+- [x] Calendário: programa próprio (rime-calendar), aberto pelo clique esquerdo na data
+      da barra ou pelo atalho do niri (Mod+Alt+C).
 - [ ] Módulo de uso de CPU/memória: porcentagem de uso da CPU e da memória,
       atualizada de tempos em tempos.
 - [ ] OSD: indicador visual temporário (ícone + barra de nível) ao alterar o volume e o
