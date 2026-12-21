@@ -6,8 +6,8 @@
       alterna o mudo.
 - [x] Calendário: programa próprio (rime-calendar), aberto pelo clique esquerdo na data
       da barra ou pelo atalho do niri (Mod+Alt+C).
-- [ ] Módulo de uso de CPU/memória: porcentagem de uso da CPU e da memória,
-      atualizada de tempos em tempos.
+- [x] Módulo de uso de CPU/memória: porcentagem de uso da CPU e da memória,
+      atualizada de tempos em tempos (`cpu` e `memory`, com `interval`).
 - [ ] OSD: indicador visual temporário (ícone + barra de nível) ao alterar o volume e o
       brilho da tela, inclusive pelas teclas de mídia. Decidir se fica na rime-bar ou
       vira um programa próprio (rime-osd) acionado pelos atalhos do niri.

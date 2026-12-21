@@ -121,7 +121,9 @@ Regras de configuração que o código precisa respeitar:
   `NameHasOwner`, sem polling), porque o rime-calendar só possui esse nome enquanto está aberto;
   o sublinhado aparece em todas as barras, não só na do monitor clicado. O estado do niri chega pelo `Context`. O cliente
   IPC (`src/niri.rs`) desserializa só os campos usados, para tolerar eventos novos do
-  niri. O relógio acorda só na virada do minuto/segundo — evite timers de polling.
+  niri. O relógio acorda só na virada do minuto/segundo — evite timers de polling. Exceção:
+  CPU e memória (`modules/usage.rs`) leem `/proc` a cada `interval` (padrão 2 s e 5 s), porque
+  o kernel não avisa quando os contadores mudam; uma assinatura por instância, não por barra.
 - **rime-notify ↔ rime-bar**: interface própria `org.rimeshell.Notifications` em
   `/org/rimeshell/Notifications` (métodos `ToggleCenter`, `OpenCenter`, `CloseCenter`,
   `ClearHistory`, `ToggleDnd`, `EnableDnd`, `DisableDnd`, `Status`; sinal

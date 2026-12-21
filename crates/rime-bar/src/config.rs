@@ -183,8 +183,8 @@ mod tests {
     fn defaults_are_clean() {
         let (config, diag) = load("");
         assert!(diag.is_empty(), "{:?}", diag.messages());
-        assert_eq!(config.modules.len(), 5);
-        assert_eq!((config.layout.left.len(), config.layout.center.len(), config.layout.right.len()), (1, 1, 3));
+        assert_eq!(config.modules.len(), 7);
+        assert_eq!((config.layout.left.len(), config.layout.center.len(), config.layout.right.len()), (1, 1, 5));
     }
 
     #[test]

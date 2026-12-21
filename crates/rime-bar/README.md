@@ -23,6 +23,8 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 | `workspaces` | Workspaces do niri (do monitor da barra ou de todos), com cores para foco, visível, vazio e urgente | clique foca; rolar troca para o vizinho |
 | `audio` | Ícone de alto-falante (com ondas conforme o nível; riscado no mudo, em 0 ou sem servidor) e o volume da saída padrão em porcentagem (`format`) | rolar muda o volume (`step`); clique esquerdo alterna o mudo; clique direito roda `right-click` (padrão `pavucontrol`) |
 | `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique esquerdo roda `left-click` (padrão: `rime-calendar`); clique direito alterna para `format-alt` |
+| `cpu` | Porcentagem de uso total da CPU no último intervalo (`format`, `{usage}`); ícone de chip; cores de alerta acima de `warning` e `critical` | clique esquerdo roda `left-click` (padrão vazio) |
+| `memory` | Porcentagem da memória usada (`format`, `{usage}`), e `{used}` e `{total}` em GiB; mesmas cores e limites da CPU | clique esquerdo roda `left-click` (padrão vazio) |
 | `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`); sino cortado com o "não perturbe" (`dnd-foreground`); sublinhado com a central aberta | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
 | `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓; sublinhado com o menu aberto | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
 
@@ -30,7 +32,7 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 
 Um módulo fica *selecionado* enquanto o painel dele está aberto: o relógio com o
 rime-calendar, o sino com a central do rime-notify e o tema com o menu de temas. O
-`workspaces` e o `audio` não têm painel, então nunca ficam selecionados. A barra desenha um
+`workspaces`, o `audio`, o `cpu` e o `memory` não têm painel, então nunca ficam selecionados. A barra desenha um
 sublinhado (`selected-underline`, cor da paleta, padrão `accent`; vazio desliga) com a
 espessura `selected-underline-width` (padrão 2 px), sobreposto à base do módulo. Ele não muda o
 tamanho nem a posição de nada: a barra não se mexe quando o sublinhado aparece.
@@ -109,6 +111,28 @@ Para compilar é preciso a biblioteca `libpulse` com o link `libpulse.so` (no Ar
 
 Teste de leitura contra o servidor real (não altera o volume): `cargo test -p rime-bar --
 --ignored conecta_ao_servidor_real --nocapture`.
+
+### CPU e memória
+
+Os módulos `cpu` e `memory` leem `/proc/stat` e `/proc/meminfo` a cada `interval` (padrão 2 s
+para a CPU, 5 s para a memória; mínimo 500 ms). Não há evento do sistema para essa mudança, então
+é a única leitura por intervalo da barra. A assinatura é uma por instância de módulo, não por
+barra: com dois monitores, a leitura é única e as duas barras só desenham o resultado. A leitura
+roda na assinatura, fora da thread de interface.
+
+- CPU: porcentagem de uso total entre duas leituras, pela linha `cpu` (ocioso = `idle` +
+  `iowait`; os campos `guest` e `guest_nice` ficam de fora, pois já estão em `user` e `nice`).
+  A primeira porcentagem sai numa segunda leitura rápida (250 ms), sem mostrar `--`. Contador
+  parado dá 0%.
+- Memória: (`MemTotal` − `MemAvailable`) / `MemTotal`. Os marcadores `{used}` e `{total}` dão os
+  valores em GiB com uma casa decimal (ex.: `7.3`).
+- `format`: marcadores `{usage}` (ambos), `{used}` e `{total}` (só memória). Vazio = só o ícone.
+  Marcador desconhecido gera aviso e o padrão continua. Sem leitura ainda, aparece `--`.
+- `warning` (padrão 70) e `critical` (padrão 90), em porcentagem: o próprio limite já conta.
+  A cor vem de `warning-foreground` (padrão `warning`) e `critical-foreground` (padrão `error`);
+  a normal é `foreground`.
+- `left-click` roda por `sh -c`, em segundo plano. Sem padrão. Para um monitor no terminal:
+  `alacritty -e btop` (o btop precisa de terminal).
 
 ## Como criar um módulo
 

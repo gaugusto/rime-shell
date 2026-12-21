@@ -12,9 +12,12 @@
 
 pub mod audio;
 pub mod clock;
+pub mod cpu;
+pub mod memory;
 pub mod notifications;
 pub mod spawn;
 pub mod theme;
+pub mod usage;
 pub mod workspaces;
 
 use iced::widget::container;
@@ -27,6 +30,8 @@ use crate::niri;
 pub const TYPES: &[(&str, &[&str])] = &[
     ("audio", audio::KEYS),
     ("clock", clock::KEYS),
+    ("cpu", cpu::KEYS),
+    ("memory", memory::KEYS),
     ("notifications", notifications::KEYS),
     ("theme", theme::KEYS),
     ("workspaces", workspaces::KEYS),
@@ -82,6 +87,8 @@ impl Common {
 pub enum Module {
     Audio(audio::Audio),
     Clock(clock::Clock),
+    Cpu(cpu::Cpu),
+    Memory(memory::Memory),
     Notifications(notifications::Notifications),
     Theme(theme::Theme),
     Workspaces(workspaces::Workspaces),
@@ -91,6 +98,8 @@ pub enum Module {
 pub enum ModuleMessage {
     Audio(audio::Message),
     Clock(clock::Message),
+    Cpu(cpu::Message),
+    Memory(memory::Message),
     Notifications(notifications::Message),
     Theme(theme::Message),
     Workspaces(workspaces::Message),
@@ -102,6 +111,8 @@ impl Module {
         Some(match kind {
             "audio" => Module::Audio(audio::Audio::from_conf(r, section, common)),
             "clock" => Module::Clock(clock::Clock::from_conf(r, section, common)),
+            "cpu" => Module::Cpu(cpu::Cpu::from_conf(r, section, common)),
+            "memory" => Module::Memory(memory::Memory::from_conf(r, section, common)),
             "notifications" => {
                 Module::Notifications(notifications::Notifications::from_conf(r, section, common))
             }
@@ -115,6 +126,8 @@ impl Module {
         match (self, message) {
             (Module::Audio(m), ModuleMessage::Audio(msg)) => m.update(msg).map(ModuleMessage::Audio),
             (Module::Clock(m), ModuleMessage::Clock(msg)) => m.update(msg).map(ModuleMessage::Clock),
+            (Module::Cpu(m), ModuleMessage::Cpu(msg)) => m.update(msg).map(ModuleMessage::Cpu),
+            (Module::Memory(m), ModuleMessage::Memory(msg)) => m.update(msg).map(ModuleMessage::Memory),
             (Module::Notifications(m), ModuleMessage::Notifications(msg)) => {
                 m.update(msg).map(ModuleMessage::Notifications)
             }
@@ -130,6 +143,8 @@ impl Module {
         match self {
             Module::Audio(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Audio)),
             Module::Clock(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Clock)),
+            Module::Cpu(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Cpu)),
+            Module::Memory(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Memory)),
             Module::Notifications(m) => {
                 m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Notifications))
             }
@@ -142,7 +157,7 @@ impl Module {
     /// sublinhado sob ele. Todo tipo novo informa isso aqui; o padrão é `false`.
     pub fn selected(&self) -> bool {
         match self {
-            Module::Audio(_) | Module::Workspaces(_) => false,
+            Module::Audio(_) | Module::Cpu(_) | Module::Memory(_) | Module::Workspaces(_) => false,
             Module::Clock(m) => m.selected(),
             Module::Notifications(m) => m.selected(),
             Module::Theme(m) => m.selected(),
@@ -153,6 +168,8 @@ impl Module {
         match self {
             Module::Audio(m) => m.subscription().map(ModuleMessage::Audio),
             Module::Clock(m) => m.subscription().map(ModuleMessage::Clock),
+            Module::Cpu(m) => m.subscription().map(ModuleMessage::Cpu),
+            Module::Memory(m) => m.subscription().map(ModuleMessage::Memory),
             Module::Notifications(m) => m.subscription().map(ModuleMessage::Notifications),
             Module::Theme(_) | Module::Workspaces(_) => Subscription::none(),
         }
@@ -164,6 +181,8 @@ impl Module {
         match (self, old) {
             (Module::Audio(new), Module::Audio(old)) => new.adopt_state(old),
             (Module::Clock(new), Module::Clock(old)) => new.adopt_state(old),
+            (Module::Cpu(new), Module::Cpu(old)) => new.adopt_state(old),
+            (Module::Memory(new), Module::Memory(old)) => new.adopt_state(old),
             (Module::Notifications(new), Module::Notifications(old)) => new.adopt_state(old),
             (Module::Theme(new), Module::Theme(old)) => new.adopt_state(old),
             (Module::Workspaces(new), Module::Workspaces(old)) => new.adopt_state(old),
