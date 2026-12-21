@@ -17,7 +17,7 @@ Conjunto de programas para o desktop Wayland (pensado para o [niri](https://gith
 rime-shell/
 ├── Cargo.toml                 workspace (versões e dependências compartilhadas)
 ├── config/colors.conf         modelo dos ajustes de cores do usuário (comentado)
-├── config/themes/             temas embutidos: tokyonight-storm, catppuccin-mocha
+├── config/themes/             temas embutidos: catppuccin-mocha, dracula, gruvbox-dark, nord, tokyonight-storm
 ├── config/systemd/            unidades do systemd do usuário (rime-notify, rime-bar, rime-idle, rime-bg)
 └── crates/
     ├── rime-core/             biblioteca comum: formato .conf, caminhos XDG, paleta, CLI
@@ -38,7 +38,7 @@ Cada programa embute o seu `.conf` padrão (`crates/<programa>/<programa>.conf`)
 
 | Arquivo | Conteúdo |
 |---|---|
-| `~/.config/rime-shell/themes/NOME.conf` | **Temas de cores**: um arquivo por tema (criados na primeira execução: `tokyonight-storm`, `catppuccin-mocha`) |
+| `~/.config/rime-shell/themes/NOME.conf` | **Temas de cores**: um arquivo por tema (criados na primeira execução: `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord`, `tokyonight-storm`) |
 | `~/.local/state/rime-shell/theme` | Nome do tema selecionado (uma linha, sem `.conf`) |
 | `~/.config/rime-shell/colors.conf` | **Ajustes** de cores do usuário, por cima do tema, compartilhados por todos os programas |
 | `~/.config/<programa>/<programa>.conf` | Opções de cada programa (tamanhos, fontes, comportamento) |

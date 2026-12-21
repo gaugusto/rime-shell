@@ -4,7 +4,7 @@
 //! (os mesmos nomes de cor de `colors.conf`). O tema selecionado fica em
 //! `~/.local/state/rime-shell/theme`, uma linha com o nome sem extensão.
 //!
-//! Os temas embutidos (`tokyonight-storm` e `catppuccin-mocha`) são gravados em
+//! Os temas embutidos (`catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord` e `tokyonight-storm`) são gravados em
 //! `themes/` na primeira execução, quando faltam; arquivos existentes não são alterados.
 //! A montagem da paleta (padrão → tema → `colors.conf`) está em [`crate::colors`].
 //!
@@ -23,6 +23,9 @@ pub const DEFAULT_THEME: &str = "tokyonight-storm";
 /// Temas embutidos: (nome, texto do `.conf`).
 pub const BUILTIN_THEMES: &[(&str, &str)] = &[
     ("catppuccin-mocha", include_str!("../../../config/themes/catppuccin-mocha.conf")),
+    ("dracula", include_str!("../../../config/themes/dracula.conf")),
+    ("gruvbox-dark", include_str!("../../../config/themes/gruvbox-dark.conf")),
+    ("nord", include_str!("../../../config/themes/nord.conf")),
     ("tokyonight-storm", include_str!("../../../config/themes/tokyonight-storm.conf")),
 ];
 
@@ -134,8 +137,8 @@ mod tests {
         fs::write(dir.join("Ruim.conf"), "").unwrap(); // nome inválido: ignorado
         fs::write(dir.join("solto.txt"), "").unwrap(); // extensão errada: ignorado
         let names = list_in(Some(&dir));
-        assert_eq!(names, vec!["aaa", "catppuccin-mocha", "tokyonight-storm"]);
-        assert_eq!(list_in(None), vec!["catppuccin-mocha", "tokyonight-storm"]);
+        assert_eq!(names, vec!["aaa", "catppuccin-mocha", "dracula", "gruvbox-dark", "nord", "tokyonight-storm"]);
+        assert_eq!(list_in(None), vec!["catppuccin-mocha", "dracula", "gruvbox-dark", "nord", "tokyonight-storm"]);
     }
 
     #[test]
