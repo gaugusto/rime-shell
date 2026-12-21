@@ -21,7 +21,7 @@ pub mod usage;
 pub mod workspaces;
 
 use iced::widget::container;
-use iced::{Border, Color, Element, Font, Subscription, Task};
+use iced::{Border, Color, Element, Font, Length, Subscription, Task};
 use rime_core::reader::Reader;
 
 use crate::niri;
@@ -46,6 +46,19 @@ pub struct Context<'a> {
     pub output: &'a str,
     pub niri: &'a niri::State,
     pub font: Font,
+    /// Destaque ao passar o ponteiro (`None` = desligado). Quando ligado, cada módulo reserva o
+    /// padding dele, esteja destacado ou não, então nada muda de lugar ao passar o ponteiro.
+    pub hover: Option<Hover>,
+}
+
+/// Fundo arredondado que aparece atrás do conteúdo do módulo sob o ponteiro (`[bar]`
+/// `hover-background`, `hover-radius` e `hover-padding`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hover {
+    pub background: Color,
+    pub radius: f32,
+    /// [vertical, horizontal], em volta do conteúdo.
+    pub padding: [f32; 2],
 }
 
 /// Aparência comum a todos os módulos.
@@ -69,12 +82,23 @@ impl Common {
         }
     }
 
-    /// Envolve o conteúdo do módulo com o fundo e o espaçamento comuns.
-    pub fn wrap<'a, M: 'a>(&self, content: impl Into<Element<'a, M>>) -> Element<'a, M> {
-        let (background, radius) = (self.background, self.radius);
+    /// Envolve o conteúdo do módulo com o fundo e o espaçamento comuns. Com `hover` ligado, o
+    /// padding do destaque entra no espaçamento (sempre), e o módulo `hovered` troca o fundo
+    /// pelo do destaque e ocupa só a altura do conteúdo (o fundo não vai de ponta a ponta).
+    pub fn wrap<'a, M: 'a>(&self, content: impl Into<Element<'a, M>>, hover: Option<Hover>, hovered: bool) -> Element<'a, M> {
+        let padding = match hover {
+            Some(h) => [self.padding[0] + h.padding[0], self.padding[1] + h.padding[1]],
+            None => self.padding,
+        };
+        let highlight = hover.filter(|_| hovered);
+        let (background, radius) = match highlight {
+            Some(h) => (Some(h.background), h.radius),
+            None => (self.background, self.radius),
+        };
+        let height = if highlight.is_some() { Length::Shrink } else { Length::Fill };
         container(content)
-            .padding(self.padding)
-            .center_y(iced::Length::Fill)
+            .padding(padding)
+            .center_y(height)
             .style(move |_| container::Style {
                 background: background.map(Into::into),
                 border: Border { radius: radius.into(), ..Border::default() },
@@ -139,18 +163,38 @@ impl Module {
         }
     }
 
-    pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, ModuleMessage> {
+    /// Desenha o módulo. `hovered` é o ponteiro sobre ele nesta barra (só vale se
+    /// [`Module::hover_highlight`] for verdadeiro).
+    pub fn view<'a>(&'a self, ctx: &Context<'a>, hovered: bool) -> Element<'a, ModuleMessage> {
+        let content: Element<'a, ModuleMessage> = match self {
+            Module::Audio(m) => Element::from(m.view(ctx)).map(ModuleMessage::Audio),
+            Module::Clock(m) => Element::from(m.view(ctx)).map(ModuleMessage::Clock),
+            Module::Cpu(m) => Element::from(m.view(ctx)).map(ModuleMessage::Cpu),
+            Module::Memory(m) => Element::from(m.view(ctx)).map(ModuleMessage::Memory),
+            Module::Notifications(m) => Element::from(m.view(ctx)).map(ModuleMessage::Notifications),
+            Module::Theme(m) => Element::from(m.view(ctx)).map(ModuleMessage::Theme),
+            Module::Workspaces(m) => Element::from(m.view(ctx)).map(ModuleMessage::Workspaces),
+        };
+        self.common().wrap(content, ctx.hover, hovered && self.hover_highlight())
+    }
+
+    /// A aparência comum do módulo (fundo, padding, cores).
+    pub fn common(&self) -> &Common {
         match self {
-            Module::Audio(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Audio)),
-            Module::Clock(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Clock)),
-            Module::Cpu(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Cpu)),
-            Module::Memory(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Memory)),
-            Module::Notifications(m) => {
-                m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Notifications))
-            }
-            Module::Theme(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Theme)),
-            Module::Workspaces(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Workspaces)),
+            Module::Audio(m) => &m.common,
+            Module::Clock(m) => &m.common,
+            Module::Cpu(m) => &m.common,
+            Module::Memory(m) => &m.common,
+            Module::Notifications(m) => &m.common,
+            Module::Theme(m) => &m.common,
+            Module::Workspaces(m) => &m.common,
         }
+    }
+
+    /// Se o módulo ganha o fundo de destaque ao passar o ponteiro. Todo tipo novo responde
+    /// aqui; o padrão é `true`. O workspaces responde `false`: já destaca cada botão dele.
+    pub fn hover_highlight(&self) -> bool {
+        !matches!(self, Module::Workspaces(_))
     }
 
     /// Se o módulo está "selecionado" (com o painel dele aberto): a barra desenha um

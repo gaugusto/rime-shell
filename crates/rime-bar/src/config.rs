@@ -4,7 +4,7 @@ use iced::{Color, Font};
 use rime_core::reader::Reader;
 use rime_core::{iced_ext, value, Conf, Diagnostics, Palette};
 
-use crate::modules::{self, Common, Module};
+use crate::modules::{self, Common, Hover, Module};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Position {
@@ -42,6 +42,19 @@ pub struct Bar {
     pub selected_underline: Option<Color>,
     /// Espessura do sublinhado, em pixels.
     pub selected_underline_width: f32,
+    /// Destaque ao passar o ponteiro sobre um módulo (`None` = desligado).
+    pub hover: Option<Hover>,
+}
+
+impl Bar {
+    /// Espaço entre os módulos na linha. Com o destaque ligado, cada módulo já leva o padding
+    /// do destaque dos dois lados; o espaço entre os conteúdos continua sendo `spacing`.
+    pub fn gap(&self) -> f32 {
+        match self.hover {
+            Some(h) => (self.spacing - 2.0 * h.padding[1]).max(0.0),
+            None => self.spacing,
+        }
+    }
 }
 
 /// Índices em `Config::modules`, por parte da barra.
@@ -80,11 +93,12 @@ impl Config {
             border_width: r.length(b, "border-width", 0.0),
             radius: r.length(b, "radius", 0.0),
             padding: r.padding(b, "padding", [0.0, 8.0]),
-            spacing: r.length(b, "spacing", 8.0),
+            spacing: r.length(b, "spacing", 16.0),
             font: iced_ext::font(conf.get(b, "font")),
             font_size: r.length(b, "font-size", 13.0).max(6.0),
             selected_underline: selected_underline(conf, &mut r, palette),
             selected_underline_width: r.length(b, "selected-underline-width", 2.0),
+            hover: hover(conf, &mut r, palette),
         };
 
         let mut modules: Vec<Module> = Vec::new();
@@ -123,6 +137,22 @@ fn selected_underline(conf: &Conf, r: &mut Reader, palette: &Palette) -> Option<
         None => palette.get("accent").map(Into::into),
         Some(_) => r.color_opt("bar", "selected-underline").map(Into::into),
     }
+}
+
+/// `hover-background`: ausente = a cor `selection`; vazia = sem destaque; senão, um nome da
+/// paleta (um nome inválido gera aviso e fica com `selection`).
+fn hover(conf: &Conf, r: &mut Reader, palette: &Palette) -> Option<Hover> {
+    let default: Option<Color> = palette.get("selection").map(Into::into);
+    let background = match conf.get("bar", "hover-background") {
+        None => default,
+        Some(v) if v.trim().is_empty() => None,
+        Some(_) => r.color_opt("bar", "hover-background").map(Into::into).or(default),
+    }?;
+    Some(Hover {
+        background,
+        radius: r.length("bar", "hover-radius", 6.0),
+        padding: r.padding("bar", "hover-padding", [2.0, 8.0]),
+    })
 }
 
 /// Tipo do módulo da seção `[module.NAME]`: a chave `type`, ou o próprio nome.
@@ -202,6 +232,30 @@ mod tests {
         // Valor inválido: aviso, e o sublinhado mantém o padrão (accent).
         let (config, diag) = load("[bar]\nselected-underline = nao-existe\n");
         assert!(config.bar.selected_underline.is_some());
+        assert!(diag.messages().join("\n").contains("nao-existe"), "{:?}", diag.messages());
+    }
+
+    #[test]
+    fn hover_keys() {
+        let (config, diag) = load("");
+        let hover = config.bar.hover.expect("padrão: selection");
+        assert!(diag.is_empty(), "{:?}", diag.messages());
+        assert_eq!((hover.radius, hover.padding), (6.0, [2.0, 8.0]));
+        assert_eq!(config.bar.gap(), config.bar.spacing - 16.0, "o destaque tira o padding do espaço");
+
+        let (config, diag) = load("[bar]\nhover-background = \"\"\n");
+        assert!(config.bar.hover.is_none(), "vazio desliga");
+        assert_eq!(config.bar.gap(), config.bar.spacing, "sem destaque, o espaço é o de sempre");
+        assert!(diag.is_empty(), "{:?}", diag.messages());
+
+        let (config, diag) = load("[bar]\nhover-radius = 4\nhover-padding = 1 6\n");
+        let hover = config.bar.hover.expect("ligado");
+        assert_eq!((hover.radius, hover.padding), (4.0, [1.0, 6.0]));
+        assert!(diag.is_empty(), "{:?}", diag.messages());
+
+        // Nome inválido: aviso, e o destaque mantém o padrão (selection).
+        let (config, diag) = load("[bar]\nhover-background = nao-existe\n");
+        assert!(config.bar.hover.is_some());
         assert!(diag.messages().join("\n").contains("nao-existe"), "{:?}", diag.messages());
     }
 

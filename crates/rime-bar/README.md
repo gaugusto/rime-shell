@@ -7,8 +7,9 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 ## Configuração
 
 - `[bar]`: posição (em cima ou embaixo), camada, altura, margem (barra flutuante),
-  monitores, cores, borda, cantos, fonte e o sublinhado do módulo selecionado
-  (`selected-underline`, `selected-underline-width`).
+  monitores, cores, borda, cantos, fonte, o sublinhado do módulo selecionado
+  (`selected-underline`, `selected-underline-width`) e o destaque ao passar o ponteiro
+  (`hover-background`, `hover-radius`, `hover-padding`).
 - `[layout]`: `left`, `center` e `right`, cada um com uma lista de módulos. O centro fica
   centralizado de verdade, mesmo com laterais de tamanhos diferentes.
 - `[module.NOME]`: uma instância de módulo. `type` diz qual é o módulo (se omitido, é o
@@ -36,6 +37,24 @@ rime-calendar, o sino com a central do rime-notify e o tema com o menu de temas.
 sublinhado (`selected-underline`, cor da paleta, padrão `accent`; vazio desliga) com a
 espessura `selected-underline-width` (padrão 2 px), sobreposto à base do módulo. Ele não muda o
 tamanho nem a posição de nada: a barra não se mexe quando o sublinhado aparece.
+
+### Destaque ao passar o ponteiro
+
+Ao passar o ponteiro sobre um módulo, a barra desenha atrás dele um fundo arredondado, igual ao
+dos botões do `workspaces`: cor `hover-background` (cor da paleta, padrão `selection`; vazio
+desliga), cantos `hover-radius` (padrão 6 px) e espaço em volta do conteúdo `hover-padding`
+(padrão `2 8`, "vertical horizontal"). O destaque é por barra: o ponteiro numa barra não acende
+o módulo da outra. O `workspaces` não recebe o destaque do módulo inteiro, porque já destaca cada
+botão dele (`Module::hover_highlight`).
+
+O padding fica sempre reservado (destacado ou não), então nada muda de lugar ao passar o
+ponteiro. Como ele entra dos dois lados de cada módulo, o espaço entre módulos (`spacing`) é
+descontado do padding horizontal: com `spacing = 16` e `hover-padding = 2 8`, o espaço entre os
+conteúdos continua 16 px e os fundos ficam encostados. Se `spacing` for menor que o padding
+horizontal, o espaço entre os conteúdos passa a ser o próprio padding dos dois lados.
+
+O destaque não captura cliques: os botões e áreas de cada módulo (rolar o áudio, clicar no
+relógio, etc.) continuam funcionando.
 
 Como o calendário e a central são únicos na sessão, o sublinhado do relógio aparece em todas
 as barras enquanto o calendário está aberto, e não só na do monitor clicado (o nome D-Bus não
@@ -145,6 +164,8 @@ roda na assinatura, fora da thread de interface.
 4. Um método `selected(&self) -> bool` no módulo, com um braço em `Module::selected`. O padrão
    é `false`: só fica `true` quando o módulo tem um painel próprio aberto (a barra desenha o
    sublinhado sob ele).
+5. Um braço em `Module::hover_highlight` se o módulo não deve ganhar o destaque ao passar o
+   ponteiro (o padrão é `true`; o `workspaces` responde `false`).
 
 O estado do niri (workspaces) chega a todos os módulos pelo `Context`. O cliente do IPC
 (`src/niri.rs`) lê só os campos que usa, então continua funcionando quando o niri ganha

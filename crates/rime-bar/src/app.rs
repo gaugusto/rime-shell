@@ -25,6 +25,10 @@ pub enum Message {
     MenuPick(Option<String>),
     /// Fecha o menu (clique fora dele ou Esc).
     MenuClose,
+    /// O ponteiro entrou no módulo (índice) da barra do monitor (nome).
+    HoverEnter(String, usize),
+    /// O ponteiro saiu do módulo (índice) da barra do monitor (nome).
+    HoverLeave(String, usize),
 }
 
 struct Surface {
@@ -53,6 +57,9 @@ pub struct App {
     menu: Option<Menu>,
     /// Avisos já mostrados: a recarga das cores não repete os que continuam valendo.
     shown_warnings: HashSet<String>,
+    /// Módulo sob o ponteiro: (monitor da barra, índice em `Config::modules`). Cada barra tem o
+    /// seu; o ponteiro só está em uma por vez.
+    hovered: Option<(String, usize)>,
 }
 
 impl App {
@@ -66,6 +73,7 @@ impl App {
             last_error: None,
             menu: None,
             shown_warnings: shown,
+            hovered: None,
         }
     }
 
@@ -148,6 +156,18 @@ impl App {
                 self.close_menu()
             }
             Message::MenuClose => self.close_menu(),
+            Message::HoverEnter(output, module) => {
+                self.hovered = Some((output, module));
+                Task::none()
+            }
+            Message::HoverLeave(output, module) => {
+                // Só limpa se ainda for o módulo que estava sob o ponteiro (a saída de um módulo
+                // pode chegar depois da entrada no vizinho).
+                if self.hovered.as_ref().is_some_and(|(o, m)| *o == output && *m == module) {
+                    self.hovered = None;
+                }
+                Task::none()
+            }
             // Mensagens de controle das superfícies são tratadas pelo iced_layershell.
             _ => Task::none(),
         }
@@ -277,11 +297,22 @@ impl App {
             return iced::widget::Space::new().into();
         };
         let bar = &self.config.bar;
-        let ctx = Context { output: &surface.output, niri: &self.niri, font: bar.font };
+        let ctx = Context { output: &surface.output, niri: &self.niri, font: bar.font, hover: bar.hover };
+        let hovered = self.hovered.as_ref().filter(|(o, _)| *o == surface.output).map(|(_, m)| *m);
+        let gap = bar.gap();
         let part = |indices: &[usize]| -> Row<'_, Message> {
-            indices.iter().fold(row![].spacing(bar.spacing).align_y(Alignment::Center).height(Length::Fill), |r, &i| {
+            indices.iter().fold(row![].spacing(gap).align_y(Alignment::Center).height(Length::Fill), |r, &i| {
                 let module = &self.config.modules[i];
-                let element = module.view(&ctx).map(move |m| Message::Module(i, m));
+                let element = module.view(&ctx, hovered == Some(i)).map(move |m| Message::Module(i, m));
+                // O ponteiro entra/sai pelo mouse_area externo: ele não captura cliques, então os
+                // botões e áreas do próprio módulo continuam recebendo tudo.
+                let element = match bar.hover {
+                    Some(_) if module.hover_highlight() => mouse_area(element)
+                        .on_enter(Message::HoverEnter(surface.output.clone(), i))
+                        .on_exit(Message::HoverLeave(surface.output.clone(), i))
+                        .into(),
+                    _ => element,
+                };
                 let element = match bar.selected_underline {
                     Some(color) if module.selected() => Self::underlined(element, color, bar.selected_underline_width),
                     _ => element,
@@ -296,7 +327,7 @@ impl App {
             container(part(&layout.center)).width(Length::Shrink),
             container(part(&layout.right)).width(Length::Fill).align_right(Length::Fill),
         ]
-        .spacing(bar.spacing)
+        .spacing(gap)
         .align_y(Alignment::Center)
         .height(Length::Fill);
 
@@ -316,7 +347,11 @@ impl App {
 
     /// Sublinhado sob um módulo selecionado: uma linha sobreposta à base do módulo. Fica por
     /// cima (no `Stack`), então não muda o tamanho nem a posição de nada na barra.
+    /// O conteúdo fica centralizado na altura da barra, mesmo quando ele ocupa só a altura do
+    /// próprio conteúdo (módulo destacado): o `Stack` põe os filhos no canto de cima.
     fn underlined(content: Element<'_, Message>, color: Color, width: f32) -> Element<'_, Message> {
+        let content: Element<'_, Message> =
+            container(content).height(Length::Fill).align_y(alignment::Vertical::Center).into();
         // A cor vai no container da linha (altura `width`), não no que ocupa o módulo inteiro.
         let rule = container(Space::new().width(Length::Fill).height(width))
             .width(Length::Fill)

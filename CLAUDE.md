@@ -116,7 +116,10 @@ Regras de configuração que o código precisa respeitar:
   seção `[module.NOME]` em `rime-bar.conf`. O módulo desenha só o conteúdo; fundo,
   padding e fonte comuns são da barra. Contrato: `fn selected(&self) -> bool` (padrão
   `false`, braço em `Module::selected`): `true` enquanto o painel do módulo estiver aberto;
-  a barra desenha o sublinhado (`selected-underline`) sob ele, sem mexer no layout. O relógio
+  a barra desenha o sublinhado (`selected-underline`) sob ele, sem mexer no layout. Destaque
+  ao passar o ponteiro: a barra põe o fundo (`hover-*`) atrás do módulo; `fn hover_highlight(&self)
+  -> bool` (padrão `true`, `false` no workspaces, que destaca cada botão) só liga/desliga isso. O
+  `view` recebe `hovered: bool` (o ponteiro está sobre ele nesta barra). O relógio
   observa o nome `org.rimeshell.Calendar` no D-Bus da sessão (`NameOwnerChanged` +
   `NameHasOwner`, sem polling), porque o rime-calendar só possui esse nome enquanto está aberto;
   o sublinhado aparece em todas as barras, não só na do monitor clicado. O estado do niri chega pelo `Context`. O cliente
