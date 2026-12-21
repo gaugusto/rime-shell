@@ -170,7 +170,9 @@ Regras de configuração que o código precisa respeitar:
   NVIDIA/AMDGPU/i915, nunca SMBus). A resposta ao Get VCP tem checksum com seed `0x50` (o
   host), não zero. Os pedidos de brilho vão para uma thread (`brightness.rs`) por um canal
   que guarda só o **alvo mais novo de cada monitor** (apertos rápidos são coalescidos; o passo
-  é por monitor, sobre o próprio valor, e o OSD mostra o do monitor com foco). A CLI nunca faz DDC:
+  é só nas saídas do **alvo** — foco (padrão), nome (`--output`) ou todas (`--all`) —, sobre o
+  próprio valor de cada uma; `[brightness] outputs` limita quais podem ser alvo; o OSD mostra o
+  valor da saída do alvo, no monitor dela). A CLI nunca faz DDC:
   sem o daemon, sai com erro. `rime-osd --probe` só lê. Teste de escrita: só regravar o
   valor lido.
 

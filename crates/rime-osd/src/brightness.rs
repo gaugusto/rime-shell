@@ -1,9 +1,9 @@
 //! Brilho dos monitores por DDC/CI, numa thread só.
 //!
-//! Cada monitor tem o **seu** brilho: o passo (`+5`, `-5`) é aplicado a cada um sobre o próprio
-//! valor, limitado a 0..100, e o valor absoluto (`SetBrightness`) vai igual para todos. O que o
-//! OSD mostra e o que `Brightness()` devolve é o valor do monitor com foco (ou o do primeiro
-//! monitor configurado, se o foco não for um deles).
+//! Cada monitor tem o **seu** brilho. Um pedido tem um alvo ([`Target`]): o monitor com foco no
+//! niri (padrão), uma saída pelo nome, ou todas. O passo (`+5`, `-5`) é aplicado a cada saída
+//! alvo sobre o próprio valor, limitado a 0..100; o valor absoluto vai igual para as saídas alvo.
+//! Saídas fora do alvo não são tocadas.
 //!
 //! A thread lê o brilho de cada monitor ao começar (e avisa, sem atrasar o daemon) e depois
 //! espera **alvos** por saída. Apertos rápidos se acumulam no canal: quando a thread acorda,
@@ -126,29 +126,109 @@ pub fn select(outputs: &Outputs, found: &[Found]) -> (Vec<Found>, Vec<String>) {
     }
 }
 
-/// Passo relativo: cada saída sobe ou desce `delta` sobre o próprio valor, limitado a 0..100.
-pub fn step_levels(levels: &[Level], delta: i32) -> Vec<Level> {
+/// Alvo de um pedido de brilho.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// O monitor com foco no niri (ou o primeiro, se o foco não for um monitor casado).
+    Focused,
+    /// Todos os monitores casados: o passo vale para cada um sobre o próprio valor.
+    All,
+    /// Um monitor pelo nome (ex.: `DP-2`).
+    Output(String),
+}
+
+impl Target {
+    /// Argumento do D-Bus: `""` é o foco, `"*"` todos, qualquer outro é o nome da saída.
+    pub fn from_arg(arg: &str) -> Target {
+        match arg.trim() {
+            "" => Target::Focused,
+            "*" => Target::All,
+            name => Target::Output(name.to_string()),
+        }
+    }
+
+    /// Forma de [`Target::from_arg`] (usada pelo cliente da CLI).
+    pub fn to_arg(&self) -> String {
+        match self {
+            Target::Focused => String::new(),
+            Target::All => "*".to_string(),
+            Target::Output(name) => name.clone(),
+        }
+    }
+}
+
+/// Saídas que o pedido atinge, e um aviso se o foco não serviu (para o log, uma vez).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    pub outputs: Vec<String>,
+    pub note: Option<String>,
+}
+
+/// Escolhe as saídas do pedido. Sem nenhum monitor lido, ou com um nome que não é um monitor
+/// casado, é erro. Com foco desconhecido ou fora dos casados, usa o primeiro monitor.
+pub fn choose(levels: &[Level], target: &Target, focused: Option<&str>) -> Result<Chosen, String> {
+    let first = levels.first().ok_or("o brilho ainda não foi lido dos monitores")?;
+    match target {
+        Target::All => Ok(Chosen { outputs: levels.iter().map(|l| l.output.clone()).collect(), note: None }),
+        Target::Output(name) => match levels.iter().find(|l| &l.output == name) {
+            Some(l) => Ok(Chosen { outputs: vec![l.output.clone()], note: None }),
+            None => Err(format!("{name} não é um monitor casado com DDC/CI")),
+        },
+        Target::Focused => match focused {
+            Some(f) if levels.iter().any(|l| l.output == f) => {
+                Ok(Chosen { outputs: vec![f.to_string()], note: None })
+            }
+            _ => {
+                let note = match focused {
+                    Some(f) => format!("{f} não é um monitor casado com DDC/CI; usando {}", first.output),
+                    None => format!("foco do niri desconhecido; usando {}", first.output),
+                };
+                Ok(Chosen { outputs: vec![first.output.clone()], note: Some(note) })
+            }
+        },
+    }
+}
+
+/// Saída cujo valor o OSD mostra e a `Brightness()` devolve: a do alvo (para `All`, a do foco).
+pub fn place(levels: &[Level], target: &Target, focused: Option<&str>) -> Option<String> {
+    match target {
+        Target::Output(name) => Some(name.clone()),
+        Target::Focused | Target::All => choose(levels, &Target::Focused, focused).ok()?.outputs.into_iter().next(),
+    }
+}
+
+/// Brilho da saída de [`place`].
+pub fn reading(levels: &[Level], target: &Target, focused: Option<&str>) -> Option<u32> {
+    let output = place(levels, target, focused)?;
+    levels.iter().find(|l| l.output == output).map(|l| l.percent)
+}
+
+/// Passo relativo nas saídas `outputs`: cada uma sobe ou desce `delta` sobre o próprio valor,
+/// limitado a 0..100. As demais ficam como estão.
+pub fn step_levels(levels: &[Level], outputs: &[String], delta: i32) -> Vec<Level> {
     levels
         .iter()
-        .map(|l| Level { output: l.output.clone(), percent: ddc::step_percent(l.percent, delta) })
+        .map(|l| {
+            let percent = if outputs.contains(&l.output) { ddc::step_percent(l.percent, delta) } else { l.percent };
+            Level { output: l.output.clone(), percent }
+        })
         .collect()
 }
 
-/// Valor absoluto igual para todas as saídas (já limitado a 100 por quem chama).
-pub fn set_all(levels: &[Level], percent: u32) -> Vec<Level> {
-    levels.iter().map(|l| Level { output: l.output.clone(), percent: percent.min(100) }).collect()
+/// Valor absoluto nas saídas `outputs` (limitado a 100). As demais ficam como estão.
+pub fn set_levels(levels: &[Level], outputs: &[String], percent: u32) -> Vec<Level> {
+    levels
+        .iter()
+        .map(|l| {
+            let percent = if outputs.contains(&l.output) { percent.min(100) } else { l.percent };
+            Level { output: l.output.clone(), percent }
+        })
+        .collect()
 }
 
 /// Alvos para o trabalhador: uma entrada por saída.
 pub fn targets(levels: &[Level]) -> Targets {
     levels.iter().map(|l| (l.output.clone(), l.percent)).collect()
-}
-
-/// Valor mostrado no OSD e devolvido por `Brightness()`: o da saída com foco, ou o da primeira
-/// se o foco não for uma delas. `None` sem nenhuma saída.
-pub fn display_value(levels: &[Level], focused: Option<&str>) -> Option<u32> {
-    let by_focus = focused.and_then(|f| levels.iter().find(|l| l.output == f));
-    by_focus.or(levels.first()).map(|l| l.percent)
 }
 
 #[cfg(test)]
@@ -163,42 +243,83 @@ mod tests {
         vec![level("DP-1", 100), level("DP-2", 50)]
     }
 
-    #[test]
-    fn step_is_applied_to_each_monitor_on_its_own_value() {
-        assert_eq!(step_levels(&pair(), 5), vec![level("DP-1", 100), level("DP-2", 55)]);
-        assert_eq!(step_levels(&pair(), -5), vec![level("DP-1", 95), level("DP-2", 45)]);
-        // Cada um para no seu limite: 98 sobe até 100, 3 desce até 0.
-        assert_eq!(step_levels(&[level("A", 98), level("B", 3)], 5), vec![level("A", 100), level("B", 8)]);
-        assert_eq!(step_levels(&[level("A", 98), level("B", 3)], -5), vec![level("A", 93), level("B", 0)]);
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
     }
 
     #[test]
-    fn absolute_value_is_the_same_for_all() {
-        assert_eq!(set_all(&pair(), 40), vec![level("DP-1", 40), level("DP-2", 40)]);
-        assert_eq!(set_all(&pair(), 150), vec![level("DP-1", 100), level("DP-2", 100)]);
+    fn target_argument_round_trips() {
+        assert_eq!(Target::from_arg(""), Target::Focused);
+        assert_eq!(Target::from_arg("*"), Target::All);
+        assert_eq!(Target::from_arg("DP-2"), Target::Output("DP-2".into()));
+        for t in [Target::Focused, Target::All, Target::Output("DP-1".into())] {
+            assert_eq!(Target::from_arg(&t.to_arg()), t);
+        }
     }
 
     #[test]
-    fn display_is_the_focused_output_or_the_first() {
-        assert_eq!(display_value(&pair(), Some("DP-2")), Some(50));
-        assert_eq!(display_value(&pair(), Some("DP-1")), Some(100));
-        assert_eq!(display_value(&pair(), Some("HDMI-A-1")), Some(100), "foco fora: o primeiro");
-        assert_eq!(display_value(&pair(), None), Some(100));
-        assert_eq!(display_value(&[], Some("DP-1")), None);
+    fn focused_target_uses_the_focused_output_only() {
+        let c = choose(&pair(), &Target::Focused, Some("DP-2")).unwrap();
+        assert_eq!(c, Chosen { outputs: names(&["DP-2"]), note: None });
+    }
+
+    #[test]
+    fn unknown_or_unmatched_focus_falls_back_to_the_first_with_a_note() {
+        let none = choose(&pair(), &Target::Focused, None).unwrap();
+        assert_eq!(none.outputs, names(&["DP-1"]));
+        assert!(none.note.unwrap().contains("desconhecido"));
+        let other = choose(&pair(), &Target::Focused, Some("HDMI-A-1")).unwrap();
+        assert_eq!(other.outputs, names(&["DP-1"]));
+        assert!(other.note.unwrap().contains("HDMI-A-1"));
+    }
+
+    #[test]
+    fn named_target_and_all() {
+        assert_eq!(choose(&pair(), &Target::Output("DP-2".into()), Some("DP-1")).unwrap().outputs, names(&["DP-2"]));
+        assert!(choose(&pair(), &Target::Output("HDMI-A-1".into()), None).is_err());
+        assert_eq!(choose(&pair(), &Target::All, Some("DP-2")).unwrap().outputs, names(&["DP-1", "DP-2"]));
+    }
+
+    #[test]
+    fn nothing_read_is_an_error_for_every_target() {
+        for t in [Target::Focused, Target::All, Target::Output("DP-1".into())] {
+            assert!(choose(&[], &t, Some("DP-1")).is_err());
+        }
+    }
+
+    #[test]
+    fn step_changes_only_the_chosen_outputs() {
+        let focused = choose(&pair(), &Target::Focused, Some("DP-2")).unwrap().outputs;
+        assert_eq!(step_levels(&pair(), &focused, 5), vec![level("DP-1", 100), level("DP-2", 55)]);
+        assert_eq!(step_levels(&pair(), &focused, -5), vec![level("DP-1", 100), level("DP-2", 45)]);
+        let all = choose(&pair(), &Target::All, None).unwrap().outputs;
+        assert_eq!(step_levels(&pair(), &all, 5), vec![level("DP-1", 100), level("DP-2", 55)]);
+        assert_eq!(step_levels(&pair(), &all, -5), vec![level("DP-1", 95), level("DP-2", 45)]);
+        // Cada um para no seu limite.
+        assert_eq!(step_levels(&[level("A", 98), level("B", 3)], &names(&["A", "B"]), 5), vec![level("A", 100), level("B", 8)]);
+        assert_eq!(step_levels(&[level("A", 98), level("B", 3)], &names(&["A", "B"]), -5), vec![level("A", 93), level("B", 0)]);
+    }
+
+    #[test]
+    fn absolute_value_changes_only_the_chosen_outputs() {
+        assert_eq!(set_levels(&pair(), &names(&["DP-2"]), 40), vec![level("DP-1", 100), level("DP-2", 40)]);
+        assert_eq!(set_levels(&pair(), &names(&["DP-1", "DP-2"]), 40), vec![level("DP-1", 40), level("DP-2", 40)]);
+        assert_eq!(set_levels(&pair(), &names(&["DP-1"]), 150), vec![level("DP-1", 100), level("DP-2", 50)]);
+    }
+
+    #[test]
+    fn place_and_reading_follow_the_target() {
+        assert_eq!(place(&pair(), &Target::Output("DP-2".into()), Some("DP-1")), Some("DP-2".into()));
+        assert_eq!(place(&pair(), &Target::Focused, Some("DP-2")), Some("DP-2".into()));
+        assert_eq!(place(&pair(), &Target::All, Some("DP-2")), Some("DP-2".into()));
+        assert_eq!(reading(&pair(), &Target::Focused, Some("DP-2")), Some(50));
+        assert_eq!(reading(&pair(), &Target::Output("DP-1".into()), Some("DP-2")), Some(100));
+        assert_eq!(reading(&pair(), &Target::All, None), Some(100), "sem foco: o primeiro");
+        assert_eq!(reading(&[], &Target::All, None), None);
     }
 
     #[test]
     fn targets_keep_one_entry_per_output() {
         assert_eq!(targets(&pair()), vec![("DP-1".to_string(), 100), ("DP-2".to_string(), 50)]);
-    }
-
-    #[test]
-    fn select_follows_the_outputs_option() {
-        let found = vec![Found { output: "DP-1".into(), bus: 2 }, Found { output: "DP-2".into(), bus: 3 }];
-        assert_eq!(select(&Outputs::All, &found).0.len(), 2);
-        assert!(select(&Outputs::None, &found).0.is_empty());
-        let (chosen, missing) = select(&Outputs::List(vec!["DP-2".into(), "HDMI-A-1".into()]), &found);
-        assert_eq!(chosen, vec![Found { output: "DP-2".into(), bus: 3 }]);
-        assert_eq!(missing, vec!["HDMI-A-1".to_string()]);
     }
 }

@@ -15,7 +15,7 @@ use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, Ne
 use iced_layershell::to_layer_message;
 use rime_core::{Conf, Diagnostics, Palette};
 
-use crate::brightness::{self, Level, Targets};
+use crate::brightness::{self, Level, Target, Targets};
 use crate::config::{Outputs, Position, Settings};
 use crate::dbus::{self, Command};
 use crate::icons::Icons;
@@ -78,6 +78,10 @@ pub struct App {
     shown: Option<Shown>,
     /// Superfície do OSD, se estiver na tela.
     surface: Option<IcedId>,
+    /// Saída onde a superfície está (`None` = a padrão: conf ou foco).
+    surface_output: Option<String>,
+    /// O aviso de "foco sem monitor casado" já foi para o log.
+    fallback_warned: bool,
     generation: u64,
 }
 
@@ -98,6 +102,8 @@ impl App {
             brightness_tx: None,
             shown: None,
             surface: None,
+            surface_output: None,
+            fallback_warned: false,
             generation: 0,
         }
     }
@@ -130,7 +136,7 @@ impl App {
                 // Sempre guarda o estado; só mostra se o volume ou o mudo mudou de fato.
                 let changed = volume::changed(&mut self.volume_last, sink);
                 if changed && self.settings.volume.show {
-                    self.show(Shown::Volume { percent, muted })
+                    self.show(Shown::Volume { percent, muted }, None)
                 } else {
                     Task::none()
                 }
@@ -148,8 +154,8 @@ impl App {
                 }
                 Task::none()
             }
-            Message::Dbus(dbus::Event::Command(Command::Step(delta))) => self.brightness_step(delta),
-            Message::Dbus(dbus::Event::Command(Command::Set(percent))) => self.set_brightness(percent),
+            Message::Dbus(dbus::Event::Command(Command::Step(delta, target))) => self.brightness_step(delta, &target),
+            Message::Dbus(dbus::Event::Command(Command::Set(percent, target))) => self.set_brightness(percent, &target),
             Message::Dbus(dbus::Event::Failed(msg)) => {
                 eprintln!("{PROGRAM}: {msg}");
                 std::process::exit(1);
@@ -159,6 +165,7 @@ impl App {
                     return Task::none();
                 }
                 self.shown = None;
+                self.surface_output = None;
                 match self.surface.take() {
                     Some(id) => Task::done(Message::RemoveWindow(id)),
                     None => Task::none(),
@@ -176,30 +183,43 @@ impl App {
         }
     }
 
-    /// Passo no brilho: cada monitor sobe ou desce sobre o próprio valor. Sem leitura, não há
+    /// Passo no brilho nas saídas do alvo, cada uma sobre o próprio valor. Sem leitura, não há
     /// base para o passo.
-    fn brightness_step(&mut self, delta: i32) -> Task<Message> {
-        if self.levels.is_empty() {
-            eprintln!("{PROGRAM}: brilho indisponível: o brilho ainda não foi lido dos monitores");
-            return Task::none();
-        }
-        let next = brightness::step_levels(&self.levels, delta);
-        self.apply_levels(next)
+    fn brightness_step(&mut self, delta: i32, target: &Target) -> Task<Message> {
+        let Some(outputs) = self.chosen_outputs(target) else { return Task::none() };
+        let next = brightness::step_levels(&self.levels, &outputs, delta);
+        self.apply_levels(next, target)
     }
 
-    /// Valor absoluto, igual para todos os monitores (já limitado a 0–100 pelo chamador).
-    fn set_brightness(&mut self, percent: u32) -> Task<Message> {
-        if self.levels.is_empty() {
-            eprintln!("{PROGRAM}: brilho indisponível: o brilho ainda não foi lido dos monitores");
-            return Task::none();
-        }
-        let next = brightness::set_all(&self.levels, percent);
-        self.apply_levels(next)
+    /// Valor absoluto nas saídas do alvo (já limitado a 0–100 pelo chamador).
+    fn set_brightness(&mut self, percent: u32, target: &Target) -> Task<Message> {
+        let Some(outputs) = self.chosen_outputs(target) else { return Task::none() };
+        let next = brightness::set_levels(&self.levels, &outputs, percent);
+        self.apply_levels(next, target)
     }
 
-    /// Guarda os novos valores, manda os alvos para o trabalhador e mostra o valor do monitor
-    /// com foco (o OSD aparece na hora, sem esperar o DDC/CI).
-    fn apply_levels(&mut self, levels: Vec<Level>) -> Task<Message> {
+    /// Saídas do alvo, com o aviso de foco sem monitor casado registrado uma vez. `None` (com
+    /// aviso no log) se não há nada a escolher.
+    fn chosen_outputs(&mut self, target: &Target) -> Option<Vec<String>> {
+        let focused = niri::focused_output();
+        match brightness::choose(&self.levels, target, focused.as_deref()) {
+            Ok(chosen) => {
+                if let Some(note) = chosen.note.filter(|_| !self.fallback_warned) {
+                    eprintln!("{PROGRAM}: {note}");
+                    self.fallback_warned = true;
+                }
+                Some(chosen.outputs)
+            }
+            Err(e) => {
+                eprintln!("{PROGRAM}: brilho: {e}");
+                None
+            }
+        }
+    }
+
+    /// Guarda os novos valores, manda os alvos para o trabalhador e mostra o valor da saída do
+    /// alvo, no monitor dela (o OSD aparece na hora, sem esperar o DDC/CI).
+    fn apply_levels(&mut self, levels: Vec<Level>, target: &Target) -> Task<Message> {
         self.levels = levels;
         dbus::set_brightness_state(&self.levels);
         if let Some(tx) = &self.brightness_tx {
@@ -209,12 +229,15 @@ impl App {
             return Task::none();
         }
         let focused = niri::focused_output();
-        let value = brightness::display_value(&self.levels, focused.as_deref()).unwrap_or(0);
-        self.show(Shown::Brightness(value))
+        let place = brightness::place(&self.levels, target, focused.as_deref());
+        let value = brightness::reading(&self.levels, target, focused.as_deref()).unwrap_or(0);
+        self.show(Shown::Brightness(value), place)
     }
 
-    /// Mostra `shown`: cria a superfície se ela não existe e reinicia o tempo de exibição.
-    fn show(&mut self, shown: Shown) -> Task<Message> {
+    /// Mostra `shown` numa superfície na saída `place` (`None` = a padrão: a do `.conf` ou a
+    /// com foco). Se a superfície já está noutra saída, ela é trocada; senão só o conteúdo muda.
+    /// Sempre reinicia o tempo de exibição.
+    fn show(&mut self, shown: Shown, place: Option<String>) -> Task<Message> {
         self.shown = Some(shown);
         self.generation += 1;
         let generation = self.generation;
@@ -223,11 +246,17 @@ impl App {
             tokio::time::sleep(timeout).await;
             Message::Expire(generation)
         });
-        if self.surface.is_some() {
-            return timer;
+        let mut tasks = Vec::new();
+        if self.surface.is_some() && self.surface_output == place {
+            tasks.push(timer);
+            return Task::batch(tasks);
+        }
+        if let Some(old) = self.surface.take() {
+            tasks.push(Task::done(Message::RemoveWindow(old)));
         }
         let id = IcedId::unique();
         self.surface = Some(id);
+        self.surface_output = place.clone();
         let (anchor, margin) = self.placement();
         let settings = NewLayerShellSettings {
             size: Some(self.size()),
@@ -237,12 +266,14 @@ impl App {
             exclusive_zone: None,
             margin: Some(margin),
             keyboard_interactivity: KeyboardInteractivity::None,
-            output_option: self.output(),
+            output_option: self.output(place.as_deref()),
             // O OSD não captura o ponteiro: os cliques passam para o que está embaixo.
             events_transparent: true,
             namespace: Some(PROGRAM.to_string()),
         };
-        Task::batch([Task::done(Message::NewLayerShell { settings, id }), timer])
+        tasks.push(Task::done(Message::NewLayerShell { settings, id }));
+        tasks.push(timer);
+        Task::batch(tasks)
     }
 
     /// Tamanho da superfície: a largura configurada e a altura do conteúdo mais o padding.
@@ -264,11 +295,13 @@ impl App {
         }
     }
 
-    /// Saída onde aparece: a configurada, ou a que tem o foco no niri.
-    fn output(&self) -> OutputOption {
-        match &self.settings.monitor {
-            Some(name) => OutputOption::OutputName(name.clone()),
-            None => niri::focused_output().map_or(OutputOption::Active, OutputOption::OutputName),
+    /// Saída onde aparece: a pedida (o monitor que mudou), senão a do `.conf` (`monitor`), senão
+    /// a que tem o foco no niri.
+    fn output(&self, place: Option<&str>) -> OutputOption {
+        let name = place.map(str::to_string).or_else(|| self.settings.monitor.clone());
+        match name.or_else(niri::focused_output) {
+            Some(name) => OutputOption::OutputName(name),
+            None => OutputOption::Active,
         }
     }
 

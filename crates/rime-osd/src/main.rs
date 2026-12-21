@@ -17,6 +17,7 @@ use std::process::ExitCode;
 
 use app::App;
 use config::Settings;
+use brightness::Target;
 use dbus::Request;
 use iced::Color;
 use iced_layershell::settings::{LayerShellSettings, Settings as LayerSettings, StartMode};
@@ -95,17 +96,10 @@ fn main() -> ExitCode {
 /// `rime-osd brightness …`: envia o pedido ao daemon e sai. `step` é o passo do `.conf`
 /// (usado por `up` e `down`).
 fn brightness_cli(rest: &[String], step: i32) -> ExitCode {
-    let request = match rest {
-        [] => Request::Get,
-        [value] => match parse_brightness(value, step) {
-            Ok(request) => request,
-            Err(e) => {
-                eprintln!("{PROGRAM}: {e}");
-                return ExitCode::from(2);
-            }
-        },
-        _ => {
-            eprintln!("{PROGRAM}: brightness aceita um valor: +5, -5 ou 40 (veja --help)");
+    let request = match parse_brightness(rest, step) {
+        Ok(request) => request,
+        Err(e) => {
+            eprintln!("{PROGRAM}: {e}");
             return ExitCode::from(2);
         }
     };
@@ -122,41 +116,102 @@ fn brightness_cli(rest: &[String], step: i32) -> ExitCode {
     }
 }
 
+/// Argumentos de `brightness`: `--output NOME` ou `--all` escolhem o alvo (padrão: o monitor
+/// com foco); depois, opcionalmente, um valor. Sem valor, lê o brilho do alvo.
+fn parse_brightness(rest: &[String], step: i32) -> Result<Request, String> {
+    let mut target: Option<Target> = None;
+    let mut value: Option<&str> = None;
+    let mut args = rest.iter();
+    while let Some(arg) = args.next() {
+        let new_target = match arg.as_str() {
+            "--all" => Target::All,
+            "--output" => {
+                let name = args.next().ok_or("--output precisa do nome da saída (ex.: DP-2)")?;
+                Target::Output(name.clone())
+            }
+            other => {
+                if value.replace(other).is_some() {
+                    return Err("brightness aceita um valor só: +5, -5, up, down ou 0 a 100".into());
+                }
+                continue;
+            }
+        };
+        if target.replace(new_target).is_some() {
+            return Err("use --all ou --output NOME, não os dois".into());
+        }
+    }
+    let target = target.unwrap_or(Target::Focused);
+    match value {
+        None => Ok(Request::Get(target)),
+        Some(v) => Ok(Request::Command(parse_value(v, step, target)?)),
+    }
+}
+
 /// `up` e `down` usam o passo do `.conf`; `+5` e `-5` são passos; `40` é o valor absoluto
 /// (0 a 100).
-fn parse_brightness(value: &str, step: i32) -> Result<Request, String> {
+fn parse_value(value: &str, step: i32, target: Target) -> Result<dbus::Command, String> {
+    let bad = || format!("valor inválido: {value} (use +5, -5, up, down ou 0 a 100)");
     match value {
-        "up" => return Ok(Request::Command(dbus::Command::Step(step))),
-        "down" => return Ok(Request::Command(dbus::Command::Step(-step))),
+        "up" => return Ok(dbus::Command::Step(step, target)),
+        "down" => return Ok(dbus::Command::Step(-step, target)),
         _ => {}
     }
-    let relative = value.starts_with('+') || value.starts_with('-');
-    if relative {
-        let delta: i32 = value.parse().map_err(|_| format!("valor inválido: {value} (use +5, -5 ou 0 a 100)"))?;
-        return Ok(Request::Command(dbus::Command::Step(delta)));
+    if value.starts_with('+') || value.starts_with('-') {
+        let delta: i32 = value.parse().map_err(|_| bad())?;
+        return Ok(dbus::Command::Step(delta, target));
     }
     match value.parse::<u32>() {
-        Ok(percent) if percent <= 100 => Ok(Request::Command(dbus::Command::Set(percent))),
-        _ => Err(format!("valor inválido: {value} (use +5, -5 ou 0 a 100)")),
+        Ok(percent) if percent <= 100 => Ok(dbus::Command::Set(percent, target)),
+        _ => Err(bad()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use brightness::Target;
     use dbus::Command;
 
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
     #[test]
-    fn brightness_arguments() {
-        assert_eq!(parse_brightness("+5", 5), Ok(Request::Command(Command::Step(5))));
-        assert_eq!(parse_brightness("-5", 5), Ok(Request::Command(Command::Step(-5))));
-        assert_eq!(parse_brightness("+0", 5), Ok(Request::Command(Command::Step(0))));
-        assert_eq!(parse_brightness("40", 5), Ok(Request::Command(Command::Set(40))));
-        assert_eq!(parse_brightness("100", 5), Ok(Request::Command(Command::Set(100))));
-        assert!(parse_brightness("150", 5).is_err());
-        assert!(parse_brightness("+x", 5).is_err());
-        assert!(parse_brightness("abc", 5).is_err());
-        assert_eq!(parse_brightness("up", 7), Ok(Request::Command(Command::Step(7))));
-        assert_eq!(parse_brightness("down", 7), Ok(Request::Command(Command::Step(-7))));
+    fn values_are_steps_or_absolute() {
+        assert_eq!(parse_value("+5", 5, Target::Focused), Ok(Command::Step(5, Target::Focused)));
+        assert_eq!(parse_value("-5", 5, Target::Focused), Ok(Command::Step(-5, Target::Focused)));
+        assert_eq!(parse_value("+0", 5, Target::Focused), Ok(Command::Step(0, Target::Focused)));
+        assert_eq!(parse_value("up", 7, Target::All), Ok(Command::Step(7, Target::All)));
+        assert_eq!(parse_value("down", 7, Target::All), Ok(Command::Step(-7, Target::All)));
+        assert_eq!(parse_value("40", 5, Target::Focused), Ok(Command::Set(40, Target::Focused)));
+        assert_eq!(parse_value("100", 5, Target::Focused), Ok(Command::Set(100, Target::Focused)));
+        assert!(parse_value("150", 5, Target::Focused).is_err());
+        assert!(parse_value("+x", 5, Target::Focused).is_err());
+        assert!(parse_value("abc", 5, Target::Focused).is_err());
+    }
+
+    #[test]
+    fn target_flags_and_value_in_any_order() {
+        let out = Target::Output("DP-2".into());
+        assert_eq!(parse_brightness(&args(&["+5"]), 5), Ok(Request::Command(Command::Step(5, Target::Focused))));
+        assert_eq!(
+            parse_brightness(&args(&["--output", "DP-2", "+5"]), 5),
+            Ok(Request::Command(Command::Step(5, out.clone())))
+        );
+        assert_eq!(
+            parse_brightness(&args(&["+5", "--output", "DP-2"]), 5),
+            Ok(Request::Command(Command::Step(5, out.clone())))
+        );
+        assert_eq!(parse_brightness(&args(&["--all", "-5"]), 5), Ok(Request::Command(Command::Step(-5, Target::All))));
+        assert_eq!(parse_brightness(&args(&["--all", "40"]), 5), Ok(Request::Command(Command::Set(40, Target::All))));
+        assert_eq!(parse_brightness(&[], 5), Ok(Request::Get(Target::Focused)));
+        assert_eq!(parse_brightness(&args(&["--output", "DP-1"]), 5), Ok(Request::Get(Target::Output("DP-1".into()))));
+    }
+
+    #[test]
+    fn target_flag_errors() {
+        assert!(parse_brightness(&args(&["--output"]), 5).is_err(), "falta o nome");
+        assert!(parse_brightness(&args(&["--all", "--output", "DP-1"]), 5).is_err(), "dois alvos");
+        assert!(parse_brightness(&args(&["+5", "40"]), 5).is_err(), "dois valores");
     }
 }

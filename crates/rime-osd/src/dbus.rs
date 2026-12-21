@@ -1,9 +1,14 @@
 //! Interface de controle `org.rimeshell.Osd` no D-Bus da sessão, e o cliente que a CLI usa
 //! (`rime-osd brightness …`).
 //!
-//! Métodos: `BrightnessStep(i32)` (passo relativo, aplicado a cada monitor sobre o próprio valor),
-//! `SetBrightness(u32)` (valor absoluto, igual para todos) e `Brightness() -> u32` (valor do
-//! monitor com foco; erro enquanto o brilho não foi lido).
+//! Cada método de brilho recebe um **alvo** (string, ver [`Target::from_arg`]): `""` é o monitor
+//! com foco, `"*"` todos, qualquer outro é o nome da saída (ex.: `DP-2`).
+//!
+//! - `BrightnessStep(i32 percent, s alvo)`: passo relativo nas saídas do alvo.
+//! - `SetBrightness(u32 percent, s alvo)`: valor absoluto nas saídas do alvo.
+//! - `Brightness(s alvo) -> u32`: brilho da saída do alvo (`""` e `"*"` usam o foco).
+//!
+//! Alvo desconhecido ou brilho ainda não lido viram erro devolvido ao cliente.
 
 use std::sync::Mutex;
 
@@ -11,7 +16,7 @@ use iced::futures::channel::mpsc;
 use iced::futures::{SinkExt, Stream};
 use zbus::{interface, Connection};
 
-use crate::brightness::{self, Level};
+use crate::brightness::{self, Level, Target};
 use crate::niri;
 
 pub const BUS_NAME: &str = "org.rimeshell.Osd";
@@ -21,13 +26,13 @@ pub const INTERFACE: &str = "org.rimeshell.Osd";
 /// Brilho de cada saída, atualizado pelo daemon a cada mudança (vazio = ainda não lido).
 static LEVELS: Mutex<Vec<Level>> = Mutex::new(Vec::new());
 
-/// Pedido vindo do D-Bus ou da CLI.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Pedido de brilho vindo do D-Bus ou da CLI.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Muda o brilho em `delta` porcentagens.
-    Step(i32),
-    /// Vai para o valor absoluto (0 a 100).
-    Set(u32),
+    /// Muda o brilho em `delta` porcentagens nas saídas do alvo.
+    Step(i32, Target),
+    /// Vai para o valor absoluto (0 a 100) nas saídas do alvo.
+    Set(u32, Target),
 }
 
 /// O que o serviço manda para o daemon.
@@ -45,6 +50,15 @@ pub fn set_brightness_state(levels: &[Level]) {
     }
 }
 
+fn current_levels() -> Vec<Level> {
+    LEVELS.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
+/// Confere o alvo contra o brilho lido; erro com a mensagem para o cliente.
+fn check(target: &Target) -> zbus::fdo::Result<()> {
+    brightness::choose(&current_levels(), target, None).map(|_| ()).map_err(zbus::fdo::Error::Failed)
+}
+
 struct Control {
     tx: mpsc::Sender<Event>,
 }
@@ -57,19 +71,27 @@ impl Control {
 
 #[interface(name = "org.rimeshell.Osd")]
 impl Control {
-    async fn brightness_step(&self, delta: i32) {
-        self.send(Command::Step(delta)).await;
+    async fn brightness_step(&self, delta: i32, target: &str) -> zbus::fdo::Result<()> {
+        let target = Target::from_arg(target);
+        check(&target)?;
+        self.send(Command::Step(delta, target)).await;
+        Ok(())
     }
 
-    async fn set_brightness(&self, percent: u32) {
-        self.send(Command::Set(percent.min(100))).await;
+    async fn set_brightness(&self, percent: u32, target: &str) -> zbus::fdo::Result<()> {
+        let target = Target::from_arg(target);
+        check(&target)?;
+        self.send(Command::Set(percent.min(100), target)).await;
+        Ok(())
     }
 
-    /// Brilho do monitor com foco (ou do primeiro configurado), em porcentagem. Erro enquanto os
-    /// monitores não foram lidos.
-    fn brightness(&self) -> zbus::fdo::Result<u32> {
-        let levels = LEVELS.lock().map(|s| s.clone()).unwrap_or_default();
-        brightness::display_value(&levels, niri::focused_output().as_deref())
+    /// Brilho da saída do alvo, em porcentagem. Para `""` e `"*"`, a do monitor com foco (ou a do
+    /// primeiro configurado, se o foco não for um deles). Erro enquanto não foi lido.
+    fn brightness(&self, target: &str) -> zbus::fdo::Result<u32> {
+        let target = Target::from_arg(target);
+        check(&target)?;
+        let focused = niri::focused_output();
+        brightness::reading(&current_levels(), &target, focused.as_deref())
             .ok_or_else(|| zbus::fdo::Error::Failed("o brilho ainda não foi lido dos monitores".into()))
     }
 }
@@ -99,11 +121,11 @@ pub fn service() -> impl Stream<Item = Event> {
     })
 }
 
-/// Pedido da CLI: ou muda o brilho, ou lê o valor atual.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Pedido da CLI: muda o brilho, ou lê o valor atual do alvo.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Command(Command),
-    Get,
+    Get(Target),
 }
 
 /// Envia o pedido ao daemon que está rodando. `Ok(Some(v))` para `Get`. Não faz DDC.
@@ -115,21 +137,18 @@ pub fn call(request: Request) -> Result<Option<u32>, String> {
     runtime.block_on(async {
         let conn = Connection::session().await.map_err(|e| format!("sem D-Bus da sessão: {e}"))?;
         let outcome = match request {
-            Request::Command(Command::Step(delta)) => {
-                conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "BrightnessStep", &(delta,))
-                    .await
-                    .map(|_| None)
-            }
-            Request::Command(Command::Set(percent)) => {
-                conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "SetBrightness", &(percent,))
-                    .await
-                    .map(|_| None)
-            }
-            Request::Get => match conn.call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "Brightness", &()).await
-            {
-                Ok(reply) => reply.body().deserialize::<u32>().map(Some),
-                Err(e) => Err(e),
-            },
+            Request::Command(Command::Step(delta, target)) => conn
+                .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "BrightnessStep", &(delta, target.to_arg()))
+                .await
+                .map(|_| None),
+            Request::Command(Command::Set(percent, target)) => conn
+                .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "SetBrightness", &(percent, target.to_arg()))
+                .await
+                .map(|_| None),
+            Request::Get(target) => conn
+                .call_method(Some(BUS_NAME), OBJECT_PATH, Some(INTERFACE), "Brightness", &(target.to_arg(),))
+                .await
+                .and_then(|reply| reply.body().deserialize::<u32>().map(Some)),
         };
         outcome.map_err(|e| match e {
             zbus::Error::MethodError(name, ..)
