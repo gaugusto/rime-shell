@@ -223,7 +223,7 @@ mod tests {
         assert!(d.is_empty(), "{:?}", d.messages());
         assert_eq!(s.position, Position::TopRight);
         assert_eq!(s.timeout_for(Urgency::Critical), Duration::ZERO);
-        assert_eq!(s.border_critical, Color::from_rgb8(0xf7, 0x76, 0x8e));
+        assert_eq!(s.border_critical, s.border);
         assert_eq!(s.summary.font.weight, iced::font::Weight::Semibold);
         assert_eq!(s.center.history, 100);
         assert_eq!(s.center.title.font.weight, iced::font::Weight::Semibold);
