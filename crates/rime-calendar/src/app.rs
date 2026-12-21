@@ -5,13 +5,19 @@ use chrono::{Datelike, Local, NaiveDate, Weekday};
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::button::{self as btn};
 use iced::widget::{button, column, container, mouse_area, row, stack, text, Space};
-use iced::{alignment, event, window, Border, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
+use iced::{alignment, event, window, Border, Color, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
 use iced_layershell::to_layer_message;
 
 use crate::calendar::{self, Month, WEEKS};
 use crate::config::Config;
 use crate::dbus::{self, Remote};
 use crate::style::{Style, TodayPanelStyle};
+use crate::time::{self, Precision};
+
+/// Espessura do anel que mostra o cursor sobre o dia de hoje (ele mantém o próprio fundo).
+const TODAY_RING_WIDTH: f32 = 2.0;
+/// Espaço entre o mês de ano e a linha do horário no painel "hoje".
+const TIME_GAP: f32 = 14.0;
 
 #[to_layer_message]
 #[derive(Debug, Clone)]
@@ -20,6 +26,10 @@ pub enum Message {
     Months(i32),
     /// Volta ao mês atual.
     Today,
+    /// Mostra um mês (clique num dia de mês vizinho).
+    Show(Month),
+    /// Início de cada segundo ou minuto: atualiza o horário e a data de hoje.
+    Tick,
     /// Fecha (Esc, q, clique fora do painel, ou pedido de outra execução).
     Close,
     /// Clique no painel: não fecha.
@@ -34,6 +44,8 @@ pub struct App {
     font: Font,
     today: NaiveDate,
     shown: Month,
+    /// Com que frequência o horário muda (segundo se o formato mostra segundos).
+    precision: Precision,
 }
 
 /// Fonte padrão definida pelo `.conf` (`[window] font`; vazio = a sans-serif do fontconfig).
@@ -45,13 +57,17 @@ impl App {
     pub fn new(cfg: Config, style: Style) -> (Self, Task<Message>) {
         let today = Local::now().date_naive();
         let font = base_font(&style);
-        (Self { cfg, style, font, today, shown: Month::of(today) }, Task::none())
+        let format = style.today_panel.as_ref().and_then(|p| p.time_format.as_deref());
+        let precision = Precision::for_format(format);
+        (Self { cfg, style, font, today, shown: Month::of(today), precision }, Task::none())
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Months(n) => self.shown = self.shown.shift(n),
             Message::Today => self.shown = Month::of(self.today),
+            Message::Show(month) => self.shown = month,
+            Message::Tick => self.roll_day(Local::now().date_naive()),
             Message::Close | Message::Remote(Remote::Toggle | Remote::Close) => return iced::exit(),
             Message::Ignore => {}
             // Mensagens de controle da superfície são tratadas pelo iced_layershell.
@@ -60,10 +76,20 @@ impl App {
         Task::none()
     }
 
+    /// Depois da meia-noite, `today` passa a ser o novo dia (o destaque e o painel). O mês
+    /// mostrado acompanha só se o usuário estava no mês de hoje.
+    fn roll_day(&mut self, now: NaiveDate) {
+        if now != self.today {
+            self.shown = calendar::rolled_month(self.shown, self.today, now);
+            self.today = now;
+        }
+    }
+
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             event::listen_with(handle_event),
             Subscription::run(dbus::remote_events).map(Message::Remote),
+            Subscription::run_with(self.precision, time::ticks).map(|()| Message::Tick),
         ])
     }
 
@@ -182,7 +208,9 @@ impl App {
         mouse_area(placed).on_press(Message::Close).into()
     }
 
-    /// Uma célula do dia: hoje tem fundo próprio, outros meses ficam esmaecidos.
+    /// Uma célula do dia: hoje tem fundo próprio, outros meses ficam esmaecidos. Com o cursor
+    /// em cima, a célula ganha `hover-background` (no dia de hoje, um anel dessa cor). Clicar num
+    /// dia de mês vizinho mostra esse mês; nos demais, o clique não faz nada (e não fecha).
     fn day_cell(&self, date: NaiveDate, month: Month) -> Element<'_, Message> {
         let st = &self.style;
         let kind = month.kind_of(date, self.today);
@@ -193,22 +221,48 @@ impl App {
             calendar::DayKind::Current => (st.foreground, None),
             calendar::DayKind::Other => (st.muted, None),
         };
-        let radius = st.day_radius;
-        container(text(date.day().to_string()).size(st.day_size).color(color).font(self.font))
+        let press = match kind {
+            calendar::DayKind::Other => Message::Show(Month::of(date)),
+            _ => Message::Ignore,
+        };
+        let label = container(text(date.day().to_string()).size(st.day_size).color(color).font(self.font))
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .align_x(alignment::Horizontal::Center)
+            .align_y(alignment::Vertical::Center);
+        // `on_press` faz o botão receber o cursor (status Hovered); sem ele, o status seria Disabled.
+        button(label)
+            .on_press(press)
             .width(Length::Fixed(st.cell_width))
             .height(Length::Fixed(st.cell_height))
-            .align_x(alignment::Horizontal::Center)
-            .align_y(alignment::Vertical::Center)
-            .style(move |_: &Theme| container::Style {
-                background: background.map(Into::into),
-                border: Border { radius: radius.into(), ..Border::default() },
-                ..container::Style::default()
-            })
+            .padding(0)
+            .style(self.day_style(kind, background))
             .into()
     }
 
-    /// Painel "hoje": número do dia, dia da semana por extenso e mês de ano. Fica centralizado
-    /// na altura da grade (pelo alinhamento da linha). Clicar nele volta ao mês atual.
+    /// Fundo de uma célula: `base` no repouso; com o cursor em cima, `day-hover-background`.
+    /// No dia de hoje o fundo não muda: aparece um anel da mesma cor, para não apagar a marcação.
+    fn day_style(&self, kind: calendar::DayKind, base: Option<Color>) -> impl Fn(&Theme, btn::Status) -> btn::Style + use<> {
+        let hover = self.style.day_hover_background;
+        let radius = self.style.day_radius;
+        let today = kind == calendar::DayKind::Today;
+        move |_: &Theme, status: btn::Status| {
+            let hovered = matches!(status, btn::Status::Hovered | btn::Status::Pressed);
+            let (background, border) = match (hovered, today) {
+                (false, _) => (base, Border::default()),
+                (true, false) => (Some(hover), Border::default()),
+                (true, true) => (base, Border { color: hover, width: TODAY_RING_WIDTH, radius: 0.0.into() }),
+            };
+            btn::Style {
+                background: background.map(Into::into),
+                border: Border { radius: radius.into(), ..border },
+                ..btn::Style::default()
+            }
+        }
+    }
+
+    /// Painel "hoje": número do dia, dia da semana por extenso, mês de ano e horário. Fica
+    /// centralizado na altura da grade (pelo alinhamento da linha). Clicar nele volta ao mês atual.
     fn today_panel(&self, panel: &TodayPanelStyle) -> Element<'_, Message> {
         let today = self.today;
         let number = text(today.day().to_string())
@@ -216,12 +270,21 @@ impl App {
             .font(Font { weight: panel.day_weight, ..self.font })
             .color(panel.day_color);
         let weekday = capitalize(&today.format_localized("%A", self.cfg.locale).to_string());
-        let lines = column![
+        let mut lines = column![
             number,
             text(weekday).size(panel.font_size).color(panel.foreground).font(self.font),
             text(self.month_name(today)).size(panel.font_size).color(panel.muted).font(self.font),
         ]
         .align_x(alignment::Horizontal::Center);
+        // Horário logo abaixo de "Mês Ano"; vazio em `time-format` esconde a linha.
+        if let Some(format) = &panel.time_format {
+            let now = Local::now().format_localized(format, self.cfg.locale).to_string();
+            let time = text(now)
+                .size(panel.time_size)
+                .font(Font { weight: panel.time_weight, ..self.font })
+                .color(panel.time_color);
+            lines = lines.push(container(time).padding(Padding { top: TIME_GAP, ..Padding::ZERO }));
+        }
 
         let clickable = mouse_area(container(lines).width(Length::Fill).align_x(alignment::Horizontal::Center))
             .on_press(Message::Today);

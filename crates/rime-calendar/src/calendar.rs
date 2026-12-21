@@ -71,6 +71,12 @@ impl Month {
     }
 }
 
+/// Mês mostrado depois da virada do dia. Se o usuário estava no mês de hoje (antes da virada),
+/// o calendário acompanha o novo mês; se navegou para outro mês, fica onde está.
+pub fn rolled_month(shown: Month, old_today: NaiveDate, new_today: NaiveDate) -> Month {
+    if shown == Month::of(old_today) { Month::of(new_today) } else { shown }
+}
+
 /// Número da semana ISO da linha. A semana ISO é dada pela quinta-feira: a linha sempre
 /// tem uma, então o número é o da semana que contém essa quinta.
 pub fn iso_week(week: &Week) -> u32 {
@@ -161,6 +167,17 @@ mod tests {
         assert_eq!(dez.kind_of(date(2027, 1, 1), today), DayKind::Other);
         // Mesmo dia e mês de outro ano não é o mês mostrado.
         assert_eq!(dez.kind_of(date(2025, 12, 5), today), DayKind::Other);
+    }
+
+    #[test]
+    fn rolled_month_follows_only_when_on_today_month() {
+        let before = date(2026, 12, 31);
+        let after = date(2027, 1, 1);
+        // Estava no mês de hoje: acompanha a virada do ano.
+        assert_eq!(rolled_month(Month::of(before), before, after), Month { year: 2027, month: 1 });
+        // Navegou para outro mês: fica onde está.
+        let nov = Month { year: 2026, month: 11 };
+        assert_eq!(rolled_month(nov, before, after), nov);
     }
 
     #[test]

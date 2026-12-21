@@ -13,5 +13,5 @@ iced_layershell = { version = "0.19", default-features = false }
 # unstable-locales: nomes de meses e dias no idioma do usuário (chave `locale`).
 chrono = { version = "0.4", default-features = false, features = ["clock", "unstable-locales"] }
 # Instância única: o nome org.rimeshell.Calendar no D-Bus da sessão (runtime próprio, numa thread).
-tokio = { version = "1", features = ["rt", "sync"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "service"] }

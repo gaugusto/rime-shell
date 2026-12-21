@@ -5,6 +5,7 @@ mod calendar;
 mod config;
 mod dbus;
 mod style;
+mod time;
 
 use std::process::ExitCode;
 

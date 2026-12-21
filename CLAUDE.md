@@ -139,7 +139,9 @@ Regras de configuração que o código precisa respeitar:
   socket do niri) ou o primeiro monitor. Abre com a cor e troca pela imagem quando a task termina
   (sem a cópia `lock.rgba`, que serve só ao primeiro monitor).
 - **rime-calendar**: a lógica da grade (dias, semana inicial, número ISO, mês anterior e
-  seguinte) fica em `src/calendar.rs`, sem interface, com testes. A instância única usa o
+  seguinte) fica em `src/calendar.rs`, sem interface, com testes. O horário do painel e a
+  virada da meia-noite seguem a regra do relógio da rime-bar (acorda no minuto ou no segundo,
+  `src/time.rs`, sem polling). A instância única usa o
   nome `org.rimeshell.Calendar`, pedido com `DO_NOT_QUEUE` numa thread com runtime próprio
   (não pelo `Builder::name`, que entra na fila); quem não consegue o nome chama `Toggle` e
   sai. A superfície é de tela cheia e transparente (como o menu de temas da rime-bar);

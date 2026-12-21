@@ -4,6 +4,11 @@ use iced::font::Weight;
 use iced::Color;
 use rime_core::{value, Conf, Diagnostics, Palette};
 
+use crate::time;
+
+/// Padrão do horário no painel "hoje" (também o padrão do `.conf`).
+pub const DEFAULT_TIME_FORMAT: &str = "%H:%M";
+
 /// Texto e cores de um bloco (rótulo pequeno, título, rodapé).
 #[derive(Debug, Clone, Copy)]
 pub struct TextStyle {
@@ -40,6 +45,8 @@ pub struct Style {
     pub weekend: Color,
     pub today_foreground: Color,
     pub today_background: Color,
+    /// Fundo do dia com o cursor em cima (no dia de hoje, vira um anel em volta).
+    pub day_hover_background: Color,
 
     /// Coluna de números de semana.
     pub week_size: f32,
@@ -52,8 +59,8 @@ pub struct Style {
     pub footer: TextStyle,
 }
 
-/// Painel lateral com o dia de hoje: número grande, dia da semana e mês de ano.
-#[derive(Debug, Clone, Copy)]
+/// Painel lateral com o dia de hoje: número grande, dia da semana, mês de ano e horário.
+#[derive(Debug, Clone)]
 pub struct TodayPanelStyle {
     /// Largura do painel (a grade e o cabeçalho ficam à direita dele).
     pub width: f32,
@@ -67,6 +74,11 @@ pub struct TodayPanelStyle {
     pub foreground: Color,
     pub muted: Color,
     pub divider: Color,
+    /// Formato do horário (strftime do chrono); `None` esconde a linha do horário.
+    pub time_format: Option<String>,
+    pub time_size: f32,
+    pub time_weight: Weight,
+    pub time_color: Color,
 }
 
 /// Leitor tipado sobre o `.conf`: valores inválidos geram aviso e usam o padrão.
@@ -92,6 +104,18 @@ impl Reader<'_> {
 
     fn boolean(&mut self, section: &str, key: &str, fallback: bool) -> bool {
         self.conf.parse_with(section, key, self.diag, value::boolean).unwrap_or(fallback)
+    }
+
+    /// Formato do horário: vazio = sem horário; formato inválido = aviso e o padrão.
+    fn time_format(&mut self, section: &str, key: &str) -> Option<String> {
+        self.conf
+            .parse_with(section, key, self.diag, |v| {
+                if v.trim().is_empty() {
+                    return Ok(None);
+                }
+                time::validate(v).map(|()| Some(v.to_string()))
+            })
+            .unwrap_or_else(|| Some(DEFAULT_TIME_FORMAT.to_string()))
     }
 }
 
@@ -145,6 +169,7 @@ impl Style {
             weekend: r.color("days", "weekend-foreground", fg),
             today_foreground: r.color("today", "today-foreground", Color::BLACK),
             today_background: r.color("today", "today-background", fg),
+            day_hover_background: r.color("days", "hover-background", fg),
 
             week_size: r.length("week-numbers", "font-size", 11.0),
             week_width: r.length("week-numbers", "width", 28.0),
@@ -162,6 +187,10 @@ impl Style {
                     foreground: r.color("today-panel", "foreground", fg),
                     muted: r.color("today-panel", "muted", fg),
                     divider: r.color("today-panel", "divider", fg),
+                    time_format: r.time_format("today-panel", "time-format"),
+                    time_size: r.length("today-panel", "time-font-size", 28.0),
+                    time_weight: r.weight("today-panel", "time-font-weight", Weight::Semibold),
+                    time_color: r.color("today-panel", "time-foreground", fg),
                 };
                 show.then_some(panel)
             },

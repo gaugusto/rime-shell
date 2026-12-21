@@ -16,8 +16,8 @@ avançar e voltar meses. Veja `rime-calendar --help` e o `.conf` padrão em
   └────────────────────────────────────────────────────────────┘
 ```
 
-O painel de hoje (número grande, dia da semana e mês de ano) fica centralizado na altura da
-grade, separado dela por um divisor vertical. Com `[today-panel] show = false`, some o painel e o
+O painel de hoje (número grande, dia da semana, mês de ano e horário) fica centralizado na altura
+da grade, separado dela por um divisor vertical. Com `[today-panel] show = false`, some o painel e o
 divisor, e a grade fica sozinha. (Números de semana só aparecem com `week-numbers = true`; a grade
 sempre tem seis semanas.)
 
@@ -28,7 +28,8 @@ rime-calendar                 # abre no monitor ativo
 rime-calendar --output DP-1   # abre no monitor DP-1
 ```
 
-Um clique fora do painel fecha. Teclas:
+Um clique fora do painel fecha. Clicar num dia que é de um mês vizinho (os que preenchem a grade)
+mostra esse mês; clicar nos outros dias não faz nada. Teclas:
 
 | Tecla | Ação |
 |---|---|
@@ -77,11 +78,20 @@ no arquivo usa o padrão embutido.
   (`~/.config/rime-shell/colors.conf`), como nos outros programas.
 - `[days]`: `width` (padrão 48) e `height` (padrão 30) de cada célula, que é retangular. O dia de
   hoje é um retângulo arredondado com essas mesmas medidas (o `radius` vale para ambos).
+  `hover-background` (padrão `surface-alt`) é o fundo do dia com o cursor em cima; no dia de hoje,
+  o fundo continua `today-background` e o cursor põe um anel de dois pixels dessa cor em volta.
   A chave antiga `size` não existe mais e gera aviso de "desconhecida".
 - `[today-panel]`: `show`, `width` (padrão 140), `spacing` (espaço entre o painel e a grade, padrão
   28; o divisor fica no meio), `day-font-size` (44), `day-font-weight` (bold), `font-size` (das linhas de texto),
   `day-foreground` (accent), `foreground` (dia da semana), `muted` (mês de ano) e `divider`
   (border). Clicar no painel volta ao mês atual.
+  - `time-format` (padrão `%H:%M`): formato do horário no estilo strftime (`%H:%M:%S` mostra
+    segundos). Vazio esconde a linha do horário. `time-font-size` (28), `time-font-weight`
+    (semibold) e `time-foreground` (foreground) ajustam a aparência.
+  - O horário e a data de hoje se atualizam sem polling: o programa acorda no começo de cada
+    minuto (ou de cada segundo, se o formato tiver segundos). Depois da meia-noite, o dia de hoje
+    (destaque e painel) passa ao novo dia; o mês mostrado só muda se ele era o mês de hoje, e
+    fica onde está se você navegou para outro.
 
 Cores do dia atual: `[today]` com `today-background` (padrão `accent`) e `today-foreground`
 (padrão `background`). Fins de semana usam `weekend-foreground` (padrão `foreground-dim`); se
