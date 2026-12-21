@@ -34,6 +34,9 @@ MÓDULOS DISPONÍVEIS:
 CONFIGURAÇÃO:
     ~/.config/rime-bar/rime-bar.conf  (veja --print-default)
 
+OUTRAS OPÇÕES:
+    --next-theme    Troca para o próximo tema (em ordem alfabética, com volta) e sai
+
 {}",
         types.join(", "),
         rime_core::cli::COMMON_HELP
@@ -41,6 +44,19 @@ CONFIGURAÇÃO:
 }
 
 fn main() -> ExitCode {
+    // `--next-theme` é tratado antes do bootstrap: não carrega .conf nem abre a barra.
+    if std::env::args().skip(1).eq(["--next-theme"]) {
+        return match rime_core::theme::next_theme() {
+            Ok(name) => {
+                println!("{name}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{PROGRAM}: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let mut startup = match rime_core::bootstrap(PROGRAM, env!("CARGO_PKG_VERSION"), &help(), DEFAULT_CONF) {
         Ok(s) => s,
         Err(code) => return code,

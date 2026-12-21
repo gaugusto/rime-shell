@@ -84,6 +84,20 @@ no lado do módulo (esquerda, centro ou direita), não na posição exata dele d
 
 Clicar num tema grava a escolha (`set_theme`) e fecha o menu. Erro na troca vai para o stderr.
 
+#### Troca pelo atalho: `--next-theme`
+
+`rime-bar --next-theme` troca para o próximo tema, na ordem alfabética da lista do menu, voltando
+ao primeiro depois do último (se o tema atual não existir na lista, vai para o primeiro). Imprime o
+nome escolhido e sai, sem abrir a barra nem ler o `.conf`. As barras em execução recarregam as
+cores sozinhas. Um atalho no niri:
+
+```kdl
+Mod+T hotkey-overlay-title="Próximo tema" { spawn "rime-bar" "--next-theme"; }
+```
+
+O PATH da sessão pode não ter `~/.cargo/bin`; se o atalho não achar o programa, use o caminho
+completo (por exemplo `spawn "/home/USUARIO/.cargo/bin/rime-bar" "--next-theme";`).
+
 ### Cores ao vivo
 
 A barra assina `rime_core::watch::palette_changes` (inotify, sem polling). Quando o tema

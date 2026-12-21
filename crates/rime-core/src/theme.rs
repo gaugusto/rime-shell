@@ -60,6 +60,12 @@ pub fn set_theme(name: &str) -> Result<(), String> {
     set_in(paths::themes_dir().as_deref(), paths::theme_state().as_deref(), name)
 }
 
+/// Troca para o tema seguinte ao atual, na ordem de [`list_themes`], voltando ao primeiro depois
+/// do último. Se o atual não estiver na lista, vai para o primeiro. Devolve o nome escolhido.
+pub fn next_theme() -> Result<String, String> {
+    next_in(paths::themes_dir().as_deref(), paths::theme_state().as_deref())
+}
+
 pub(crate) fn list_in(themes: Option<&Path>) -> Vec<String> {
     let mut names: BTreeSet<String> = BUILTIN_THEMES.iter().map(|(n, _)| n.to_string()).collect();
     if let Some(dir) = themes {
@@ -95,6 +101,17 @@ pub(crate) fn set_in(themes: Option<&Path>, state: Option<&Path>, name: &str) ->
     let tmp = state.with_extension("tmp");
     fs::write(&tmp, format!("{name}\n")).map_err(|e| format!("{}: {e}", tmp.display()))?;
     fs::rename(&tmp, state).map_err(|e| format!("{}: {e}", state.display()))
+}
+
+pub(crate) fn next_in(themes: Option<&Path>, state: Option<&Path>) -> Result<String, String> {
+    let names = list_in(themes);
+    let current = read_selected(state).unwrap_or_else(|| DEFAULT_THEME.to_string());
+    let next = match names.iter().position(|n| *n == current) {
+        Some(i) => names[(i + 1) % names.len()].clone(),
+        None => names.first().cloned().ok_or("nenhum tema disponível")?,
+    };
+    set_in(themes, state, &next)?;
+    Ok(next)
 }
 
 #[cfg(test)]
@@ -159,6 +176,32 @@ mod tests {
         assert!(set_in(Some(&dir), Some(&state), "nao-existe").unwrap_err().contains("inexistente"));
         assert!(set_in(Some(&dir), Some(&state), "../x").unwrap_err().contains("inválido"));
         assert!(!state.exists(), "nada é gravado quando a troca é recusada");
+    }
+
+    #[test]
+    fn next_advances_in_order() {
+        let dir = tmpdir("next");
+        let state = dir.join("theme");
+        // Sem seleção, o atual é o padrão (tokyonight-storm, último da lista): volta ao primeiro.
+        assert_eq!(next_in(Some(&dir), Some(&state)).unwrap(), "catppuccin-mocha");
+        assert_eq!(next_in(Some(&dir), Some(&state)).unwrap(), "dracula");
+        assert_eq!(read_selected(Some(&state)).as_deref(), Some("dracula"));
+    }
+
+    #[test]
+    fn next_wraps_from_last_to_first() {
+        let dir = tmpdir("next-wrap");
+        let state = dir.join("theme");
+        set_in(Some(&dir), Some(&state), "tokyonight-storm").unwrap();
+        assert_eq!(next_in(Some(&dir), Some(&state)).unwrap(), "catppuccin-mocha");
+    }
+
+    #[test]
+    fn next_from_unknown_goes_to_first() {
+        let dir = tmpdir("next-unknown");
+        let state = dir.join("theme");
+        fs::write(&state, "tema-sumido\n").unwrap();
+        assert_eq!(next_in(Some(&dir), Some(&state)).unwrap(), "catppuccin-mocha");
     }
 
     #[test]

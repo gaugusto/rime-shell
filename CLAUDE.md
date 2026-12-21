@@ -93,7 +93,8 @@ Regras de configuração que o código precisa respeitar:
 - **Temas (API pública de `rime_core::theme`)**: `list_themes() -> Vec<String>` (união
   dos embutidos e dos `.conf` da pasta, ordenada), `current_theme() -> String` (nome
   selecionado, sem validar), `set_theme(name: &str) -> Result<(), String>` (valida o
-  nome, exige que o tema exista e grava o estado de forma atômica). Caminhos em
+  nome, exige que o tema exista e grava o estado de forma atômica), `next_theme() -> Result<String, String>`
+  (grava o tema seguinte na ordem de `list_themes`, com volta, e devolve o nome; usado por `rime-bar --next-theme`). Caminhos em
   `paths::themes_dir()` e `paths::theme_state()`. `rime_core::colors::Palette::load`
   monta a paleta completa.
 - **Aviso de mudança (feature `watch` do rime-core)**:
