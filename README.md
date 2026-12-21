@@ -11,6 +11,7 @@ Conjunto de programas para o desktop Wayland (pensado para o [niri](https://gith
 | `rime-bar` | Barra modular para o niri | ✅ módulos: workspaces, áudio, relógio, notificações, temas |
 | `rime-bg` | Plano de fundo: imagem ou pasta de imagens em cada monitor | ✅ pronto |
 | `rime-calendar` | Calendário mensal: um atalho abre e fecha (instância única pelo D-Bus) | ✅ pronto |
+| `rime-power` | Menu de energia em tela inteira: sair, suspender, reiniciar, desligar (um atalho abre e fecha) | ✅ pronto |
 
 ## Estrutura
 
@@ -28,7 +29,8 @@ rime-shell/
     ├── rime-idle/             rime-idle.conf    + src/
     ├── rime-bar/              rime-bar.conf     + src/
     ├── rime-bg/               rime-bg.conf      + src/
-    └── rime-calendar/         rime-calendar.conf + src/
+    ├── rime-calendar/         rime-calendar.conf + src/
+    └── rime-power/            rime-power.conf    + src/
 vendor/iced_layershell/        cópia com correção (veja vendor/README.md)
 vendor/iced_sessionlock/       cópia com a mesma correção
 vendor/sessionlockev/          cópia com os eventos locked/finished do bloqueio

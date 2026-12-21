@@ -29,3 +29,8 @@
       só abertos ou lidos; usado pela rime-bar, pelo rime-bg e pelo rime-notify.
 - [ ] Rever o traço solto no canto superior direito da borda do menu de temas, se
       voltar a aparecer (causa não encontrada).
+
+## Novos programas
+
+- [x] Menu de energia (rime-power): menu em tela inteira com as opções de sair da
+      sessão (logout), suspender, reiniciar e desligar o sistema.

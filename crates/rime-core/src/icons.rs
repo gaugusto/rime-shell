@@ -79,7 +79,18 @@ impl IconFinder {
         }
     }
 
+    /// Procura um ícone de aplicativo (categorias `apps` e `applications`).
     pub fn find(&self, name: &str) -> Option<Icon> {
+        self.search(name, &["apps", "applications"], false)
+    }
+
+    /// Como [`IconFinder::find`], mas nas categorias pedidas (ex.: `actions`, `status`). Também
+    /// procura nas pastas `symbolic/CATEGORIA`, usadas pelos ícones monocromáticos (Adwaita).
+    pub fn find_in(&self, name: &str, categories: &[&str]) -> Option<Icon> {
+        self.search(name, categories, true)
+    }
+
+    fn search(&self, name: &str, categories: &[&str], symbolic: bool) -> Option<Icon> {
         let path = Path::new(name);
         if path.is_absolute() {
             return path.is_file().then(|| classify(path.to_path_buf()));
@@ -91,7 +102,7 @@ impl IconFinder {
                     continue;
                 }
                 for size in SIZES {
-                    for category in ["apps", "applications"] {
+                    for category in categories {
                         // Layout comum (tamanho/categoria) e o invertido usado por alguns temas.
                         for dir in [theme_dir.join(size).join(category), theme_dir.join(category).join(size)] {
                             for ext in ["svg", "png"] {
@@ -99,6 +110,16 @@ impl IconFinder {
                                 if candidate.is_file() {
                                     return Some(classify(candidate));
                                 }
+                            }
+                        }
+                    }
+                }
+                if symbolic {
+                    for category in categories {
+                        for ext in ["svg", "png"] {
+                            let candidate = theme_dir.join("symbolic").join(category).join(format!("{name}.{ext}"));
+                            if candidate.is_file() {
+                                return Some(classify(candidate));
                             }
                         }
                     }

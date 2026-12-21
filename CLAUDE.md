@@ -30,6 +30,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 | `rime-bar` | Barra modular por monitor (workspaces, relógio, notificações) | iced_layershell, IPC do niri, zbus |
 | `rime-bg` | Plano de fundo por monitor (imagem ou pasta com rodízio) | iced_layershell, IPC do niri, image |
 | `rime-calendar` | Calendário mensal em layer-shell, instância única (alterna pelo D-Bus; abre pela barra ou por atalho) | iced_layershell, chrono (unstable-locales), zbus (service) |
+| `rime-power` | Menu de energia em tela inteira (sair, suspender, reiniciar, desligar), instância única pelo D-Bus; abre por atalho | iced_layershell, zbus (service) |
 
 Os próximos trabalhos estão em [`TODO.md`](TODO.md) (módulos da rime-bar: áudio,
 calendário, CPU/memória) e na seção "Planos por módulo" do README.
@@ -139,6 +140,12 @@ Regras de configuração que o código precisa respeitar:
   (não pelo `Builder::name`, que entra na fila); quem não consegue o nome chama `Toggle` e
   sai. A superfície é de tela cheia e transparente (como o menu de temas da rime-bar);
   o painel fica em `position`/`margin`. `--output` usa `StartMode::TargetScreen`.
+- **rime-power**: a lógica do menu (ações, seleção com volta, confirmação de duas ativações,
+  teclas) fica em `src/menu.rs`, sem interface, com testes. Os comandos rodam com `sh -c`
+  num grupo de processos próprio, sem espera, e o programa sai logo depois: o menu não
+  reaparece ao voltar da suspensão. `--dry-run` imprime o comando em vez de rodar (use-o
+  em qualquer teste). Ícones: `rime_core::icons::IconFinder::find_in`, que procura também
+  em `actions`/`status` e nas pastas `symbolic/` (Adwaita).
 
 ## vendor/ (dependências corrigidas)
 

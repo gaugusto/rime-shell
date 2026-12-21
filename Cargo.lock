@@ -3559,6 +3559,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rime-power"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "iced_layershell",
+ "rime-core",
+ "tokio",
+ "zbus 6.8.0",
+]
+
+[[package]]
 name = "roxmltree"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
