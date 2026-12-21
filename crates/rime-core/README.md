@@ -68,6 +68,11 @@ Caminhos: `paths::themes_dir()` (`~/.config/rime-shell/themes`) e `paths::theme_
 Carga da paleta: `Palette::load(&mut Diagnostics)`; `Palette::from_conf(&Conf, &mut Diagnostics)`
 para montar a partir de um `Conf` (ex.: nos testes).
 
+Prévia de um tema: `Palette::preview(name) -> Option<Palette>` monta só padrão embutido + tema
+`name` (arquivo em `themes/` ou embutido). Não lê o `colors.conf`, não grava arquivos e não
+imprime avisos. Devolve `None` para nome inválido ou tema inexistente. Usada pelo menu de temas
+da rime-bar.
+
 ### Aviso de mudança (`rime_core::watch`, feature `watch`)
 
 ```rust
@@ -76,7 +81,9 @@ pub fn palette_changes() -> futures_channel::mpsc::UnboundedReceiver<()>;
 
 Emite `()` quando muda o arquivo de estado do tema, a pasta `themes/` (um `.conf` criado,
 alterado ou apagado) ou o `colors.conf`. Escritas atômicas (rename) também disparam. Rajadas
-viram um aviso só, após 150 ms sem eventos. Não emite nada na inicialização. Cria
+viram um aviso só, após 150 ms sem eventos. Só criação, remoção e alteração de conteúdo ou nome
+contam: abrir e ler (`Access`) e mudança só de metadados não geram aviso. Sem esse filtro, a
+própria recarga (que abre os arquivos) dispararia outra recarga, em laço. Não emite nada na inicialização. Cria
 `~/.config/rime-shell` e `~/.local/state/rime-shell` se faltarem, para que haja onde observar.
 
 Uso com iced:

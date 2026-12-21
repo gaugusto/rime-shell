@@ -18,6 +18,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use futures_channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+use notify::event::{EventKind, ModifyKind};
 use notify::{Event, RecursiveMode, Watcher};
 
 use crate::paths;
@@ -59,6 +60,12 @@ impl Targets {
             || (path.parent() == Some(self.themes.as_path()) && path.extension().is_some_and(|e| e == "conf"))
     }
 
+    /// Um evento conta se for mudança de conteúdo ou de existência em um dos caminhos
+    /// relevantes (veja [`changes_content`]).
+    fn concerns(&self, event: &Event) -> bool {
+        changes_content(&event.kind) && event.paths.iter().any(|p| self.relevant(p))
+    }
+
     /// Pastas a observar, criadas se faltarem.
     fn dirs(&self) -> Vec<PathBuf> {
         let config = self.colors.parent().map(Path::to_path_buf);
@@ -70,6 +77,19 @@ impl Targets {
             let _ = std::fs::create_dir_all(d);
         }
         dirs
+    }
+}
+
+/// Só criação, remoção e alteração de conteúdo ou de nome contam. `Access` (abrir, ler,
+/// fechar) fica de fora: a própria recarga abre os arquivos, e o inotify reportaria isso
+/// como `IN_OPEN`; sem o filtro, cada recarga geraria outra recarga, em laço. Mudança só de
+/// metadados (permissão, data) também não altera a paleta.
+fn changes_content(kind: &EventKind) -> bool {
+    match kind {
+        EventKind::Create(_) | EventKind::Remove(_) => true,
+        EventKind::Modify(ModifyKind::Metadata(_)) => false,
+        EventKind::Modify(_) => true,
+        EventKind::Access(_) | EventKind::Other | EventKind::Any => false,
     }
 }
 
@@ -87,7 +107,7 @@ fn watch_loop(tx: UnboundedSender<()>, targets: Targets) {
 
     loop {
         match ev_rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(Ok(event)) if event.paths.iter().any(|p| targets.relevant(p)) => {
+            Ok(Ok(event)) if targets.concerns(&event) => {
                 // Debounce: consome o resto da rajada até ficar em silêncio por DEBOUNCE.
                 while ev_rx.recv_timeout(DEBOUNCE).is_ok() {}
                 if tx.unbounded_send(()).is_err() {
@@ -123,6 +143,63 @@ mod tests {
         assert!(!t.relevant(Path::new("/c/themes/sub/x.conf")));
         assert!(!t.relevant(Path::new("/s/theme.tmp")));
         assert!(!t.relevant(Path::new("/c/outro.conf")));
+    }
+
+    #[test]
+    fn access_events_are_not_changes() {
+        use notify::event::{AccessKind, AccessMode, DataChange};
+        let t = Targets { colors: "/c/colors.conf".into(), state: "/s/theme".into(), themes: "/c/themes".into() };
+        let on = |kind: EventKind, path: &str| Event::new(kind).add_path(path.into());
+        // Abrir, ler e fechar os arquivos observados não é mudança.
+        for kind in [
+            EventKind::Access(AccessKind::Open(AccessMode::Read)),
+            EventKind::Access(AccessKind::Close(AccessMode::Read)),
+            EventKind::Access(AccessKind::Read),
+            EventKind::Any,
+            EventKind::Other,
+        ] {
+            assert!(!t.concerns(&on(kind, "/c/colors.conf")), "{kind:?} não deve contar");
+        }
+        // Metadados (chmod, touch) também não; conteúdo, criação, remoção e rename, sim.
+        assert!(!t.concerns(&on(EventKind::Modify(ModifyKind::Metadata(notify::event::MetadataKind::Any)), "/c/colors.conf")));
+        assert!(t.concerns(&on(EventKind::Modify(ModifyKind::Data(DataChange::Content)), "/c/colors.conf")));
+        assert!(t.concerns(&on(EventKind::Modify(ModifyKind::Name(notify::event::RenameMode::To)), "/s/theme")));
+        assert!(t.concerns(&on(EventKind::Create(notify::event::CreateKind::File), "/c/themes/nord.conf")));
+        assert!(t.concerns(&on(EventKind::Remove(notify::event::RemoveKind::File), "/c/themes/nord.conf")));
+        // Caminho irrelevante continua de fora mesmo com mudança de conteúdo.
+        assert!(!t.concerns(&on(EventKind::Create(notify::event::CreateKind::File), "/c/outro.conf")));
+    }
+
+    #[test]
+    fn reading_watched_files_sends_no_notice() {
+        let dir = tmpdir("watch-read");
+        let targets = Targets {
+            colors: dir.join("config").join("colors.conf"),
+            state: dir.join("state").join("theme"),
+            themes: dir.join("config").join("themes"),
+        };
+        fs::create_dir_all(&targets.themes).unwrap();
+        fs::create_dir_all(dir.join("state")).unwrap();
+        fs::write(&targets.colors, "[colors]\n").unwrap();
+        fs::write(&targets.state, "nord\n").unwrap();
+        fs::write(targets.themes.join("nord.conf"), "[colors]\n").unwrap();
+
+        let (tx, mut rx) = unbounded();
+        let thread_targets = targets.clone();
+        std::thread::spawn(move || watch_loop(tx, thread_targets));
+        std::thread::sleep(Duration::from_millis(300));
+
+        // Lê tudo, como a recarga da paleta faz: gera só eventos de acesso.
+        for _ in 0..3 {
+            let _ = fs::read_to_string(&targets.colors);
+            let _ = fs::read_to_string(&targets.state);
+            let _ = fs::read_to_string(targets.themes.join("nord.conf"));
+        }
+        assert!(!recv_within(&mut rx, Duration::from_millis(800)), "leitura não pode gerar aviso");
+
+        // Uma escrita de verdade continua gerando o aviso.
+        fs::write(&targets.colors, "[colors]\nfg = #ffffff\n").unwrap();
+        assert!(recv_within(&mut rx, Duration::from_secs(5)), "escrita deve gerar aviso");
     }
 
     #[test]

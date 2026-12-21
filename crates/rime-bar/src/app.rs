@@ -38,7 +38,7 @@ struct Menu {
     id: IcedId,
     /// Índice do módulo de tema em `Config::modules`.
     module: usize,
-    themes: Vec<String>,
+    themes: Vec<theme::ThemeEntry>,
     current: String,
 }
 
@@ -180,7 +180,7 @@ impl App {
         // Relê os temas ao abrir: temas novos na pasta aparecem sem reiniciar a barra.
         let current = themes::current_theme();
         theme.set_current(current.clone());
-        let menu = Menu { id: IcedId::unique(), module, themes: themes::list_themes(), current };
+        let menu = Menu { id: IcedId::unique(), module, themes: themes::list_themes().into_iter().map(theme::ThemeEntry::load).collect(), current };
         let settings = NewLayerShellSettings {
             size: Some((0, 0)),
             layer: Layer::Overlay,

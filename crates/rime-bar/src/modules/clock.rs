@@ -57,6 +57,13 @@ impl Clock {
         clock
     }
 
+    /// Na recarga das cores o relógio é refeito; o formato alternativo escolhido no clique
+    /// continua valendo (se o novo `.conf` ainda tiver `format-alt`).
+    pub fn adopt_state(&mut self, old: &Clock) {
+        self.alt = old.alt && self.format_alt.is_some();
+        self.refresh();
+    }
+
     fn current_format(&self) -> &str {
         match (&self.format_alt, self.alt) {
             (Some(alt), true) => alt,
@@ -151,6 +158,7 @@ fn system_locale() -> Locale {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iced::Color;
 
     #[test]
     fn formats() {
@@ -159,6 +167,34 @@ mod tests {
         assert!(has_seconds("%H:%M:%S"));
         assert!(has_seconds("%T"));
         assert!(!has_seconds("%a %d %b  %H:%M"));
+    }
+
+    #[test]
+    fn adopt_state_keeps_alt_format() {
+        let common = Common {
+            foreground: Color::WHITE,
+            background: None,
+            padding: [0.0, 0.0],
+            radius: 0.0,
+            font_size: 13.0,
+        };
+        let clock = |format_alt: Option<&str>, alt: bool| Clock {
+            common,
+            format: DEFAULT_FORMAT.to_string(),
+            format_alt: format_alt.map(str::to_string),
+            locale: Locale::POSIX,
+            alt,
+            text: String::new(),
+        };
+        let old = clock(Some("%d/%m/%Y"), true);
+        let mut new = clock(Some("%d/%m/%Y"), false);
+        new.adopt_state(&old);
+        assert!(new.alt, "o formato alternativo sobrevive à recarga");
+        assert!(!new.text.is_empty());
+        // Sem format-alt no novo .conf, volta ao formato padrão.
+        let mut gone = clock(None, false);
+        gone.adopt_state(&old);
+        assert!(!gone.alt);
     }
 
     #[test]

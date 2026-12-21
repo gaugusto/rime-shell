@@ -227,6 +227,13 @@ impl Palette {
         Self { colors }
     }
 
+    /// Paleta de um tema só para pré-visualização: padrão embutido → tema `name`. Não lê o
+    /// `colors.conf` do usuário, não grava arquivos e não imprime avisos. `None` se o nome
+    /// for inválido ou o tema não existir (nem em `themes/` nem embutido).
+    pub fn preview(name: &str) -> Option<Self> {
+        preview_in(&Locations::user(), name)
+    }
+
     pub fn get(&self, name: &str) -> Option<Color> {
         self.colors.get(&name.trim().to_ascii_lowercase()).copied()
     }
@@ -249,12 +256,49 @@ impl Palette {
     }
 }
 
+/// Paleta de pré-visualização de `name` em `loc` (veja [`Palette::preview`]).
+fn preview_in(loc: &Locations, name: &str) -> Option<Palette> {
+    let (text, source) = theme_layer(name, loc)?;
+    let mut diag = Diagnostics::new("rime-core");
+    let mut conf = Conf::parse(DEFAULT_COLORS, DEFAULT_SOURCE, &mut diag);
+    conf.merge(Conf::parse(&text, &source, &mut diag));
+    Some(Palette::from_conf(&conf, &mut diag))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::path::Path;
 
     use crate::theme::testutil::tmpdir;
+
+    #[test]
+    fn preview_reads_only_the_theme() {
+        let dir = tmpdir("preview");
+        let themes = dir.join("themes");
+        fs::create_dir_all(&themes).unwrap();
+        // Tema do usuário com uma cor só: as demais vêm do padrão embutido.
+        fs::write(themes.join("minha.conf"), "[colors]\naccent = #010203\n").unwrap();
+        // colors.conf do usuário, que a prévia não pode usar.
+        let colors = dir.join("colors.conf");
+        fs::write(&colors, "[colors]\naccent = #ffffff\nbackground = #ffffff\n").unwrap();
+        let loc = Locations { themes_dir: Some(themes.clone()), state: None, colors: Some(colors) };
+
+        let p = preview_in(&loc, "minha").expect("tema do usuário");
+        assert_eq!(p.get("accent"), Some(Color::from_rgba8(1, 2, 3, 1.0)));
+        let mut diag = Diagnostics::new("teste");
+        let default = Palette::from_conf(&Conf::parse(DEFAULT_COLORS, DEFAULT_SOURCE, &mut diag), &mut diag);
+        assert_eq!(p.get("success"), default.get("success"));
+        assert_ne!(p.get("background"), Some(Color::WHITE), "colors.conf não entra na prévia");
+
+        // Temas embutidos funcionam sem arquivo em themes/.
+        assert!(preview_in(&loc, "nord").is_some());
+        // Nome inválido ou inexistente: None.
+        assert!(preview_in(&loc, "../minha").is_none());
+        assert!(preview_in(&loc, "nao-existe").is_none());
+        // Nada foi gravado no disco (o colors.conf continua o mesmo).
+        assert!(!themes.join("dracula.conf").exists());
+    }
 
     fn palette(user: &str) -> (Palette, Diagnostics) {
         let mut d = Diagnostics::new("teste");

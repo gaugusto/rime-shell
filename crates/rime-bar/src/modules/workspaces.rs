@@ -119,6 +119,11 @@ impl Workspaces {
         }
     }
 
+    /// Na recarga das cores, mantém o acúmulo de rolagem que ainda não virou troca.
+    pub fn adopt_state(&mut self, old: &Workspaces) {
+        self.scroll_acc = old.scroll_acc;
+    }
+
     pub fn update(&mut self, message: Message, state: &niri::State) -> Task<Message> {
         match message {
             Message::Focus(id) => Task::future(niri::action(niri::focus_workspace(id))).discard(),

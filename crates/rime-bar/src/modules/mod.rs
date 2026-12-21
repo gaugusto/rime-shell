@@ -141,8 +141,11 @@ impl Module {
     /// Passa o estado vivo de `old` (conexões, status) para este módulo recém-criado, na
     /// recarga das cores: a config é refeita, mas o que o módulo já sabe não se perde.
     pub fn adopt_state(&mut self, old: &Module) {
-        if let (Module::Notifications(new), Module::Notifications(old)) = (self, old) {
-            new.adopt_state(old);
+        match (self, old) {
+            (Module::Clock(new), Module::Clock(old)) => new.adopt_state(old),
+            (Module::Notifications(new), Module::Notifications(old)) => new.adopt_state(old),
+            (Module::Workspaces(new), Module::Workspaces(old)) => new.adopt_state(old),
+            _ => {}
         }
     }
 

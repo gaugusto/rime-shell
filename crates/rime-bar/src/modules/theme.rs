@@ -4,9 +4,10 @@
 //! da barra, fechada por clique fora ou Esc) é montado pelo `app.rs`, que sabe o monitor e
 //! a posição do módulo. A lista é relida ao abrir, então temas novos aparecem sem reiniciar.
 
-use iced::widget::{button, column, container, mouse_area, row, svg, text};
+use iced::widget::{button, column, container, mouse_area, row, svg, text, Space};
 use iced::{mouse, Alignment, Background, Border, Color, Element, Font, Length, Task};
 use rime_core::reader::Reader;
+use rime_core::Palette;
 
 use super::{Common, Context};
 
@@ -29,6 +30,27 @@ pub const KEYS: &[&str] = &[
 pub enum Message {
     /// Clique no módulo: abre (ou fecha) o menu no monitor `output`. A barra trata isso.
     Open(String),
+}
+
+/// Cores da prévia de cada tema, na ordem de [`PREVIEW_KEYS`]: quadradinhos ao lado do nome.
+pub const PREVIEW_KEYS: [&str; 6] = ["background", "accent", "accent-alt", "success", "warning", "error"];
+
+/// Um item do menu: o nome do tema e as cores da prévia. Carregado ao abrir o menu
+/// (veja [`ThemeEntry::load`]), não a cada desenho.
+pub struct ThemeEntry {
+    pub name: String,
+    pub swatches: [Color; 6],
+}
+
+impl ThemeEntry {
+    /// Lê as cores do tema `name`; cor que o tema não tem vira transparente.
+    pub fn load(name: String) -> Self {
+        let palette = Palette::preview(&name);
+        let swatches = PREVIEW_KEYS.map(|key| {
+            palette.as_ref().and_then(|p| p.get(key)).map(Into::into).unwrap_or(Color::TRANSPARENT)
+        });
+        Self { name, swatches }
+    }
 }
 
 pub struct Theme {
@@ -93,12 +115,25 @@ impl Theme {
 
     /// Painel com a lista de temas, `current` marcado. Clique num tema devolve `Some(nome)`;
     /// clique no painel fora dos itens devolve `None` (não fecha o menu).
-    pub fn menu<'a>(&'a self, themes: &[String], current: &str, font: Font) -> Element<'a, Option<String>> {
+    pub fn menu<'a>(&'a self, themes: &[ThemeEntry], current: &str, font: Font) -> Element<'a, Option<String>> {
         let size = self.common.font_size;
         let (hover, fg_current, fg) = (self.menu_hover, self.menu_current, self.menu_foreground);
+        let (bg, border, radius) = (self.menu_background, self.menu_border, self.menu_radius);
+        // Quadradinho de prévia: cor do tema, borda `menu-border` (aparece sobre o painel).
+        let side = size * 0.9;
+        let square = move |color: Color| -> Element<'a, Option<String>> {
+            container(Space::new().width(side).height(side))
+                .style(move |_| container::Style {
+                    background: Some(color.into()),
+                    border: Border { color: border, width: 1.0, radius: 2.0.into() },
+                    ..container::Style::default()
+                })
+                .into()
+        };
         let items: Vec<Element<'a, Option<String>>> = themes
             .iter()
-            .map(|name| {
+            .map(|entry| {
+                let name = &entry.name;
                 let is_current = name == current;
                 let text_color = if is_current { fg_current } else { fg };
                 // Célula de largura fixa para a marca: os nomes começam na mesma coluna,
@@ -106,7 +141,10 @@ impl Theme {
                 let mark = text(if is_current { "✓" } else { "" }).size(size).font(font).color(text_color);
                 let mark = container(mark).width(Length::Fixed(size * 1.2));
                 let name_text = text(name.clone()).size(size).font(font).color(text_color);
-                let item = row![mark, name_text].align_y(Alignment::Center);
+                let squares: Vec<Element<'a, Option<String>>> = entry.swatches.iter().map(|c| square(*c)).collect();
+                let swatches = row(squares).spacing(3);
+                let item = row![mark, name_text, Space::new().width(Length::Fill), swatches]
+                    .align_y(Alignment::Center);
                 button(item)
                     .on_press(Some(name.clone()))
                     .padding([4, 8])
@@ -121,7 +159,6 @@ impl Theme {
                     .into()
             })
             .collect();
-        let (bg, border, radius) = (self.menu_background, self.menu_border, self.menu_radius);
         let panel = container(column(items).spacing(2).width(Length::Fill))
             .padding(6)
             .width(Length::Fixed(self.menu_width))

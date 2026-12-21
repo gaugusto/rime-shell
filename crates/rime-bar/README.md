@@ -30,6 +30,13 @@ O módulo `theme` mostra o tema atual. Ao clicar, a barra abre um menu logo abai
 na barra de baixo), do lado do módulo, com a lista de `rime_core::theme::list_themes()`; o tema
 atual vem marcado com ✓. A lista é relida a cada abertura.
 
+Ao lado do nome, cada tema mostra 6 quadradinhos com as cores principais dele, como prévia, na
+ordem `background`, `accent`, `accent-alt`, `success`, `warning`, `error`. A prévia vem de
+`rime_core::Palette::preview(nome)`: padrão embutido, depois o arquivo do tema (sem o
+`colors.conf` do usuário, sem gravar nada e sem avisos). As cores são lidas ao abrir o menu, não
+a cada desenho. Os quadradinhos têm borda `menu-border`, para aparecer sobre o painel; a largura
+padrão do painel (`menu-width = 260`) comporta o nome mais longo e as seis prévias.
+
 O menu é uma superfície layer-shell (camada overlay) de tela cheia e transparente, no monitor
 da barra clicada, com o painel desenhado por cima. Clique fora do painel ou Esc fecha, e clicar
 de novo no módulo também fecha (a camada cobre a barra). Não se usa popup xdg: a barra não
