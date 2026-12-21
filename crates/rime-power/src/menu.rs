@@ -52,8 +52,8 @@ pub enum Key {
     Char(char),
 }
 
-/// Tradução de Ctrl+letra para a navegação no estilo do vim: Ctrl+h e Ctrl+k voltam um botão
-/// (como `Left`); Ctrl+l e Ctrl+j avançam (como `Right`). Não diferencia maiúsculas (Ctrl+Shift+H
+/// Tradução de Ctrl+letra para a navegação no estilo do vim: Ctrl+h volta um botão
+/// (como `Left`) e Ctrl+l avança (como `Right`). Não diferencia maiúsculas (Ctrl+Shift+H
 /// também vale). `extra` indica Alt ou Super, que anulam o atalho. Qualquer outra letra, ou
 /// qualquer combinação com Alt ou Super, devolve `None`: quem chama deve ignorar a tecla.
 pub fn ctrl_key(c: char, extra: bool) -> Option<Key> {
@@ -61,8 +61,8 @@ pub fn ctrl_key(c: char, extra: bool) -> Option<Key> {
         return None;
     }
     match c.to_ascii_lowercase() {
-        'h' | 'k' => Some(Key::Left),
-        'l' | 'j' => Some(Key::Right),
+        'h' => Some(Key::Left),
+        'l' => Some(Key::Right),
         _ => None,
     }
 }
@@ -295,15 +295,11 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_hjkl_navega_como_setas() {
-        for c in ['h', 'k'] {
-            assert_eq!(ctrl_key(c, false), Some(Key::Left));
-            assert_eq!(ctrl_key(c.to_ascii_uppercase(), false), Some(Key::Left));
-        }
-        for c in ['l', 'j'] {
-            assert_eq!(ctrl_key(c, false), Some(Key::Right));
-            assert_eq!(ctrl_key(c.to_ascii_uppercase(), false), Some(Key::Right));
-        }
+    fn ctrl_hl_navega_como_setas() {
+        assert_eq!(ctrl_key('h', false), Some(Key::Left));
+        assert_eq!(ctrl_key('H', false), Some(Key::Left));
+        assert_eq!(ctrl_key('l', false), Some(Key::Right));
+        assert_eq!(ctrl_key('L', false), Some(Key::Right));
         let mut m = default_menu(ActionId::Logout);
         assert_eq!(m.key(ctrl_key('l', false).unwrap()), Outcome::Nothing);
         assert_eq!(m.selected, 1);
@@ -324,10 +320,10 @@ mod tests {
 
     #[test]
     fn ctrl_com_outras_teclas_e_alt_super_sao_ignoradas() {
-        for c in ['a', 's', 'd', 'r', 'x', '1', ' '] {
+        for c in ['a', 's', 'd', 'r', 'x', '1', ' ', 'j', 'k'] {
             assert_eq!(ctrl_key(c, false), None);
         }
-        for c in ['h', 'j', 'k', 'l'] {
+        for c in ['h', 'l'] {
             assert_eq!(ctrl_key(c, true), None);
         }
     }

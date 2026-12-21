@@ -236,13 +236,13 @@ impl App {
     fn hint(&self) -> (&'static str, iced::Color) {
         match self.menu.armed() {
             Some(_) => ("Pressione de novo para confirmar", self.style.footer_alert),
-            None => ("←→/Ctrl+hjkl ou Tab escolhe · Enter ativa · Esc fecha", self.style.footer.color),
+            None => ("←→/Ctrl+hl ou Tab escolhe · Enter ativa · Esc fecha", self.style.footer.color),
         }
     }
 }
 
 /// Teclas: setas e Tab movem a seleção, Enter e espaço ativam, letras ativam o botão
-/// correspondente e Esc fecha. Ctrl+h/k e Ctrl+j/l movem a seleção como as setas (estilo vim),
+/// correspondente e Esc fecha. Ctrl+h e Ctrl+l movem a seleção como as setas (estilo vim),
 /// com ou sem Shift. Outras combinações com Ctrl, e qualquer combinação com Alt ou Super, são
 /// ignoradas.
 fn handle_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {

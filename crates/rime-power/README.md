@@ -19,7 +19,7 @@ Teclas:
 | Tecla | Ação |
 |---|---|
 | `←` `→`, `Tab` `Shift+Tab` | Muda o botão selecionado (dá a volta nas pontas) |
-| `Ctrl+h` `Ctrl+k` / `Ctrl+l` `Ctrl+j` | Igual a `←` / `→`: volta e avança o botão, no estilo do vim (vale também com Shift) |
+| `Ctrl+h` / `Ctrl+l` | Igual a `←` / `→`: volta e avança o botão, no estilo do vim (vale também com Shift) |
 | `Enter`, espaço | Ativa o botão selecionado |
 | `l` `s` `r` `d` | Ativa direto Sair, Suspender, Reiniciar e Desligar (as letras são configuráveis) |
 | `Esc` | Fecha. Um clique fora dos botões também fecha |
