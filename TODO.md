@@ -2,12 +2,15 @@
 
 ## rime-bar
 
-- [ ] Módulo de áudio: volume e mudo da saída padrão; rolar muda o volume, clique
+- [x] Módulo de áudio: volume e mudo da saída padrão; rolar muda o volume, clique
       alterna o mudo.
 - [ ] Módulo de calendário: calendário do mês num painel ao clicar (junto do relógio
       ou como módulo próprio).
 - [ ] Módulo de uso de CPU/memória: porcentagem de uso da CPU e da memória,
       atualizada de tempos em tempos.
+- [ ] OSD: indicador visual temporário (ícone + barra de nível) ao alterar o volume e o
+      brilho da tela, inclusive pelas teclas de mídia. Decidir se fica na rime-bar ou
+      vira um programa próprio (rime-osd) acionado pelos atalhos do niri.
 - [x] Módulo de temas: ícone de paleta que abre um menu com os temas, cada um com seis
       quadradinhos de prévia das cores; clicar aplica o tema em todo o rime-shell.
 - [x] Recarga das cores ao vivo ao trocar o tema, preservando o estado dos módulos

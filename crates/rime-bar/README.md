@@ -20,6 +20,7 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 | Tipo | O que mostra | Interação |
 |---|---|---|
 | `workspaces` | Workspaces do niri (do monitor da barra ou de todos), com cores para foco, visível, vazio e urgente | clique foca; rolar troca para o vizinho |
+| `audio` | Ícone de alto-falante (com ondas conforme o nível; riscado no mudo, em 0 ou sem servidor) e o volume da saída padrão em porcentagem (`format`) | rolar muda o volume (`step`); clique esquerdo alterna o mudo; clique direito roda `right-click` (padrão `pavucontrol`) |
 | `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique alterna para `format-alt` |
 | `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`) e com a central aberta (`open-background`); sino cortado com o "não perturbe" (`dnd-foreground`) | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
 | `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓ | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
@@ -60,6 +61,28 @@ O `notifications` fala com o rime-notify pelo D-Bus da sessão (interface
 `org.rimeshell.Notifications`): lê o estado ao iniciar e acompanha o sinal `Changed`, sem
 consultar de tempos em tempos. Sem o rime-notify, o sino fica com `offline-foreground` e
 volta sozinho quando ele inicia.
+
+### Áudio
+
+O módulo `audio` mostra o volume da saída padrão (o sink padrão do servidor). Fala com o
+PulseAudio ou com o pipewire-pulse pela libpulse (crate `libpulse-binding`), sem polling:
+uma thread dona da conexão assina os eventos de sink e de servidor, então a troca de saída
+padrão e o volume ou mudo mudados por outro programa aparecem na hora.
+
+- O volume exibido é a média dos canais. Ao rolar, cada canal é escalado pelo mesmo fator
+  (o balanço esquerda/direita se mantém), e o volume não passa de `max-volume` (padrão 100,
+  até 150). Rolagem fina de touchpad é acumulada até dar um passo.
+- Ações (volume, mudo) passam pela mesma conexão, não abrem uma nova.
+- Sem servidor de áudio, ou se ele reiniciar, a thread tenta de novo a cada 3 s; o módulo
+  mostra o ícone riscado com `offline-foreground`. No stderr, só a mudança de estado aparece
+  (`rime-bar: áudio: …`).
+- `right-click` roda o comando por `sh -c`, em segundo plano; vazio desliga a ação.
+
+Para compilar é preciso a biblioteca `libpulse` com o link `libpulse.so` (no Arch, o pacote
+`libpulse`; pacotes de desenvolvimento em outras distribuições). Não é preciso `pkg-config`.
+
+Teste de leitura contra o servidor real (não altera o volume): `cargo test -p rime-bar --
+--ignored conecta_ao_servidor_real --nocapture`.
 
 ## Como criar um módulo
 

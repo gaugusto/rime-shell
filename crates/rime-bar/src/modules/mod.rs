@@ -10,8 +10,10 @@
 //! Tudo o que for comum (cores, espaçamento, fonte) fica em [`Common`] e é aplicado pela
 //! barra em volta de cada módulo; o módulo só desenha o próprio conteúdo.
 
+pub mod audio;
 pub mod clock;
 pub mod notifications;
+pub mod spawn;
 pub mod theme;
 pub mod workspaces;
 
@@ -23,6 +25,7 @@ use crate::niri;
 
 /// Tipos de módulo conhecidos e as chaves próprias de cada um.
 pub const TYPES: &[(&str, &[&str])] = &[
+    ("audio", audio::KEYS),
     ("clock", clock::KEYS),
     ("notifications", notifications::KEYS),
     ("theme", theme::KEYS),
@@ -77,6 +80,7 @@ impl Common {
 }
 
 pub enum Module {
+    Audio(audio::Audio),
     Clock(clock::Clock),
     Notifications(notifications::Notifications),
     Theme(theme::Theme),
@@ -85,6 +89,7 @@ pub enum Module {
 
 #[derive(Debug, Clone)]
 pub enum ModuleMessage {
+    Audio(audio::Message),
     Clock(clock::Message),
     Notifications(notifications::Message),
     Theme(theme::Message),
@@ -95,6 +100,7 @@ impl Module {
     /// Cria o módulo do tipo `kind` a partir da seção `section` do `.conf`.
     pub fn build(kind: &str, r: &mut Reader, section: &str, common: Common) -> Option<Self> {
         Some(match kind {
+            "audio" => Module::Audio(audio::Audio::from_conf(r, section, common)),
             "clock" => Module::Clock(clock::Clock::from_conf(r, section, common)),
             "notifications" => {
                 Module::Notifications(notifications::Notifications::from_conf(r, section, common))
@@ -107,6 +113,7 @@ impl Module {
 
     pub fn update(&mut self, message: ModuleMessage, niri: &niri::State) -> Task<ModuleMessage> {
         match (self, message) {
+            (Module::Audio(m), ModuleMessage::Audio(msg)) => m.update(msg).map(ModuleMessage::Audio),
             (Module::Clock(m), ModuleMessage::Clock(msg)) => m.update(msg).map(ModuleMessage::Clock),
             (Module::Notifications(m), ModuleMessage::Notifications(msg)) => {
                 m.update(msg).map(ModuleMessage::Notifications)
@@ -121,6 +128,7 @@ impl Module {
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, ModuleMessage> {
         match self {
+            Module::Audio(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Audio)),
             Module::Clock(m) => m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Clock)),
             Module::Notifications(m) => {
                 m.common.wrap(Element::from(m.view(ctx)).map(ModuleMessage::Notifications))
@@ -132,6 +140,7 @@ impl Module {
 
     pub fn subscription(&self) -> Subscription<ModuleMessage> {
         match self {
+            Module::Audio(m) => m.subscription().map(ModuleMessage::Audio),
             Module::Clock(m) => m.subscription().map(ModuleMessage::Clock),
             Module::Notifications(m) => m.subscription().map(ModuleMessage::Notifications),
             Module::Theme(_) | Module::Workspaces(_) => Subscription::none(),
@@ -142,6 +151,7 @@ impl Module {
     /// recarga das cores: a config é refeita, mas o que o módulo já sabe não se perde.
     pub fn adopt_state(&mut self, old: &Module) {
         match (self, old) {
+            (Module::Audio(new), Module::Audio(old)) => new.adopt_state(old),
             (Module::Clock(new), Module::Clock(old)) => new.adopt_state(old),
             (Module::Notifications(new), Module::Notifications(old)) => new.adopt_state(old),
             (Module::Workspaces(new), Module::Workspaces(old)) => new.adopt_state(old),

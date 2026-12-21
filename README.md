@@ -8,7 +8,7 @@ Conjunto de programas para o desktop Wayland (pensado para o [niri](https://gith
 | `rime-notify` | Servidor de notificações (`org.freedesktop.Notifications`) | ✅ pronto, com central de notificações |
 | `rime-lock` | Bloqueio de tela com senha (ext-session-lock-v1 + PAM) | ✅ pronto |
 | `rime-idle` | Executa comandos após um tempo sem uso (ext-idle-notify-v1) | ✅ pronto |
-| `rime-bar` | Barra modular para o niri | ✅ módulos: workspaces, relógio, notificações, temas |
+| `rime-bar` | Barra modular para o niri | ✅ módulos: workspaces, áudio, relógio, notificações, temas |
 | `rime-bg` | Plano de fundo: imagem ou pasta de imagens em cada monitor | ✅ pronto |
 
 ## Estrutura
@@ -134,7 +134,7 @@ journalctl --user -u rime-idle -f           # avisos e erros
 - **rime-notify**: feito (veja [`crates/rime-notify/README.md`](crates/rime-notify/README.md)). Central de notificações com histórico e "não perturbe" feitos.
 - **rime-lock**: feito (veja [`crates/rime-lock/README.md`](crates/rime-lock/README.md)). Próximos passos: nenhum pendente.
 - **rime-idle**: feito (veja [`crates/rime-idle/README.md`](crates/rime-idle/README.md)). As etapas `[timeout.*]` do arquivo do usuário substituem as padrão.
-- **rime-bar**: feito (veja [`crates/rime-bar/README.md`](crates/rime-bar/README.md)). Módulos prontos: workspaces, relógio, notificações (contador da central) e temas (menu que troca o tema de cores de todo o rime-shell). Próximos: janela ativa, áudio, rede, bateria, bandeja e comandos próprios.
+- **rime-bar**: feito (veja [`crates/rime-bar/README.md`](crates/rime-bar/README.md)). Módulos prontos: workspaces, áudio (volume e mudo da saída padrão), relógio, notificações (contador da central) e temas (menu que troca o tema de cores de todo o rime-shell). Próximos: calendário, CPU/memória, janela ativa, rede, bateria, bandeja e comandos próprios.
 - **rime-bg**: feito (veja [`crates/rime-bg/README.md`](crates/rime-bg/README.md)). Próximos passos possíveis: transição suave entre imagens e um comando para pular para a próxima imagem da pasta.
 
 ## Licença

@@ -17,3 +17,5 @@ serde_json = "1"
 tokio = { version = "1", features = ["net", "io-util", "time", "macros"] }
 # Módulo notifications: fala com o rime-notify pelo D-Bus da sessão.
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
+# Módulo audio: conexão com o servidor PulseAudio (ou pipewire-pulse) pela libpulse.
+libpulse-binding = "2.30"
