@@ -94,7 +94,7 @@ impl Settings {
             .unwrap_or_else(system_locale);
 
         let image = r.string("background", "image").and_then(|p| {
-            let path = expand_home(&p);
+            let path = rime_core::paths::expand_home(&p);
             if path.is_file() {
                 Some(path)
             } else {
@@ -169,13 +169,6 @@ impl Settings {
 /// arquivo ainda existe.
 pub fn rime_bg_image() -> Option<PathBuf> {
     rime_core::wallpaper::read_current().into_iter().map(|(_, path)| path).find(|p| p.is_file())
-}
-
-fn expand_home(p: &str) -> PathBuf {
-    match p.strip_prefix("~/") {
-        Some(rest) => std::env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or_else(|| p.into()),
-        None => p.into(),
-    }
 }
 
 /// Formato inválido faria o chrono entrar em pânico na hora de desenhar; aqui vira aviso.

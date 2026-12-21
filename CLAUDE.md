@@ -22,7 +22,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 
 | Crate | Função | Base técnica |
 |---|---|---|
-| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta e temas, CLI comum, ícones | features `iced` (conversões de cor/fonte) e `watch` (aviso de mudança de tema, inotify) |
+| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta e temas, CLI comum, ícones | features `iced` (conversões de cor/fonte), `watch` (aviso de mudança de tema, inotify) e `blur` (decodifica e desfoca o fundo: `rime_core::blur`, usada por rime-lock e rime-power) |
 | `rime-launcher` | Launcher de apps com modo dmenu (ex-rauncher) | iced_layershell, nucleo-matcher |
 | `rime-notify` | Servidor `org.freedesktop.Notifications` + central de notificações e "não perturbe" | iced_layershell, zbus (service) |
 | `rime-lock` | Bloqueio de tela (ext-session-lock-v1 + PAM) | iced_sessionlock, libpam via FFI própria (sem bindgen) |
@@ -30,7 +30,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 | `rime-bar` | Barra modular por monitor (workspaces, relógio, notificações) | iced_layershell, IPC do niri, zbus |
 | `rime-bg` | Plano de fundo por monitor (imagem ou pasta com rodízio) | iced_layershell, IPC do niri, image |
 | `rime-calendar` | Calendário mensal em layer-shell, instância única (alterna pelo D-Bus; abre pela barra ou por atalho) | iced_layershell, chrono (unstable-locales), zbus (service) |
-| `rime-power` | Menu de energia em tela inteira (sair, suspender, reiniciar, desligar), instância única pelo D-Bus; abre por atalho | iced_layershell, zbus (service) |
+| `rime-power` | Menu de energia em tela inteira (sair, suspender, reiniciar, desligar), instância única pelo D-Bus; abre por atalho | iced_layershell, zbus (service), IPC do niri, rime-core `blur` |
 
 Os próximos trabalhos estão em [`TODO.md`](TODO.md) (módulos da rime-bar: áudio,
 calendário, CPU/memória) e na seção "Planos por módulo" do README.
@@ -134,6 +134,10 @@ Regras de configuração que o código precisa respeitar:
   `palette_changes` (tema e `colors.conf`); decodifica imagens numa
   thread; mantém a imagem anterior desenhada por 3 s após a troca (o iced envia imagens
   grandes à GPU em segundo plano).
+- **rime-power**: fundo como o do rime-lock (imagem desfocada e escurecida, `[background]`).
+  A imagem é a do monitor do menu: `--output`, o monitor focado (pedido `FocusedOutput` no
+  socket do niri) ou o primeiro monitor. Abre com a cor e troca pela imagem quando a task termina
+  (sem a cópia `lock.rgba`, que serve só ao primeiro monitor).
 - **rime-calendar**: a lógica da grade (dias, semana inicial, número ISO, mês anterior e
   seguinte) fica em `src/calendar.rs`, sem interface, com testes. A instância única usa o
   nome `org.rimeshell.Calendar`, pedido com `DO_NOT_QUEUE` numa thread com runtime próprio

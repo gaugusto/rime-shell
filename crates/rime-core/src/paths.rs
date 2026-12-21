@@ -62,3 +62,12 @@ pub fn write_default(path: &Path, content: &str) {
     }
     let _ = fs::write(path, content);
 }
+
+/// Caminho de um `.conf` com `~/` no começo expandido para `$HOME` (sem `~/`, devolve o próprio
+/// caminho).
+pub fn expand_home(p: &str) -> PathBuf {
+    match p.strip_prefix("~/") {
+        Some(rest) => env::var_os("HOME").map(|h| PathBuf::from(h).join(rest)).unwrap_or_else(|| p.into()),
+        None => p.into(),
+    }
+}

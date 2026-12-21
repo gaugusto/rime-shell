@@ -2,9 +2,11 @@
 //! instância única (o mesmo atalho abre e fecha).
 
 mod app;
+mod background;
 mod config;
 mod dbus;
 mod menu;
+mod niri;
 mod style;
 
 use std::process::ExitCode;
@@ -66,11 +68,16 @@ fn run_gui(cfg: Config, style: Style) -> Result<(), iced_layershell::Error> {
     use iced_layershell::reexport::{Anchor, KeyboardInteractivity, Layer};
     use iced_layershell::settings::{LayerShellSettings, Settings, StartMode};
 
-    // Com --output, a superfície só aparece no monitor pedido; senão, no monitor ativo.
+    // Com --output, a superfície só aparece no monitor pedido; senão, no monitor ativo (que é
+    // o focado, e é dele que vem a imagem de fundo).
     let start_mode = match &cfg.output {
         Some(name) => StartMode::TargetScreen(name.clone()),
         None => StartMode::Active,
     };
+    let output = cfg.output.clone().or_else(niri::focused_output);
+    let current = rime_core::wallpaper::read_current();
+    let source = style.background.image_for(output.as_deref(), &current);
+    let (image, pending) = background::initial(source, style.background.blur);
     // Cobre o monitor inteiro (inclusive a barra, por exclusive_zone -1), acima de tudo, com
     // o teclado. A camada escura cobre a tela; um clique fora dos botões fecha.
     let layer_settings = LayerShellSettings {
@@ -86,7 +93,7 @@ fn run_gui(cfg: Config, style: Style) -> Result<(), iced_layershell::Error> {
 
     let font = app::base_font(&style);
     let text_color = style.footer.color;
-    let boot = move || App::new(cfg.clone(), style.clone());
+    let boot = move || App::new(cfg.clone(), style.clone(), image.clone(), pending.clone());
     iced_layershell::application(boot, PROGRAM, App::update, App::view)
         .subscription(App::subscription)
         .style(move |_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color })

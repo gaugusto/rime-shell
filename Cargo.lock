@@ -3508,6 +3508,7 @@ version = "0.1.0"
 dependencies = [
  "futures-channel",
  "iced",
+ "image",
  "notify",
 ]
 
@@ -3541,7 +3542,6 @@ dependencies = [
  "chrono",
  "iced",
  "iced_sessionlock",
- "image",
  "libc",
  "rime-core",
 ]
@@ -3565,6 +3565,7 @@ dependencies = [
  "iced",
  "iced_layershell",
  "rime-core",
+ "serde_json",
  "tokio",
  "zbus 6.8.0",
 ]

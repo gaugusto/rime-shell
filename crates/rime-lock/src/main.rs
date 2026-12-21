@@ -127,10 +127,7 @@ fn main() -> ExitCode {
     let blur = settings.blur;
     let mut pending = None;
     let image = settings.image.as_ref().and_then(|path| match rime_core::wallpaper::read_lock_cache(path) {
-        Some((w, h, rgba)) if blur > 0.0 => {
-            let (w, h, rgba) = background::blurred_timed(w, h, rgba, blur);
-            Some(iced::widget::image::Handle::from_rgba(w, h, rgba))
-        }
+        Some((w, h, rgba)) if blur > 0.0 => Some(background::blurred_timed(w, h, rgba, blur)),
         Some((w, h, rgba)) => Some(iced::widget::image::Handle::from_rgba(w, h, rgba)),
         None if blur > 0.0 => {
             pending = Some(path.clone());

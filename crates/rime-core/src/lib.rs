@@ -8,6 +8,8 @@
 //! - Os valores padrão ficam embutidos no binário; o arquivo do usuário só precisa ter
 //!   o que muda. Na primeira execução, o arquivo padrão é criado como ponto de partida.
 
+#[cfg(feature = "blur")]
+pub mod blur;
 pub mod cli;
 pub mod colors;
 pub mod conf;

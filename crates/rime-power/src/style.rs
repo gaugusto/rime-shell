@@ -1,5 +1,7 @@
 //! Aparência do rime-power, montada a partir do `.conf` e da paleta compartilhada.
 
+use std::path::PathBuf;
+
 use iced::font::Weight;
 use iced::Color;
 use rime_core::{value, Conf, Diagnostics, Palette};
@@ -35,11 +37,43 @@ pub struct ButtonStyle {
     pub confirm: Look,
 }
 
+/// Fundo da tela inteira: a imagem do monitor (desfocada), escurecida pela cor de `color`.
+#[derive(Debug, Clone)]
+pub struct Background {
+    /// Cor do escurecimento sobre a imagem, ou sobre a área de trabalho se não houver imagem.
+    /// Já inclui a opacidade (`dim`).
+    pub scrim: Color,
+    /// Desfoque da imagem, em pixels da tela (0 desliga).
+    pub blur: f32,
+    /// Usa a imagem que o rime-bg está mostrando no monitor do menu.
+    pub rime_bg: bool,
+    /// Imagem de `[background] image`, já conferida (existe).
+    pub image: Option<PathBuf>,
+}
+
+impl Background {
+    /// Imagem de fundo para o monitor `output` (o do menu). Com `rime-bg`, a imagem que o
+    /// rime-bg mostra nesse monitor; sem `output`, a do primeiro monitor. Sem ela (ou com
+    /// `rime-bg` desligado), `image`.
+    /// `current` é o que o rime-bg grava (`rime_core::wallpaper::read_current`).
+    pub fn image_for(&self, output: Option<&str>, current: &[(String, PathBuf)]) -> Option<PathBuf> {
+        if self.rime_bg {
+            let found = match output {
+                Some(name) => current.iter().find(|(n, _)| n == name).map(|(_, p)| p.clone()),
+                None => current.first().map(|(_, p)| p.clone()),
+            };
+            if let Some(path) = found.filter(|p| p.is_file()) {
+                return Some(path);
+            }
+        }
+        self.image.clone()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Style {
     pub font_family: Option<String>,
-    /// Camada escura por cima da tela inteira (cor da paleta, já com a opacidade).
-    pub overlay: Color,
+    pub background: Background,
     /// Espaço entre os botões.
     pub row_spacing: f32,
     pub button: ButtonStyle,
@@ -101,17 +135,35 @@ impl Style {
         let fg = Color::WHITE;
         let font_family = conf.get("window", "font").map(str::trim).filter(|f| !f.is_empty()).map(String::from);
 
-        // A opacidade vale para a cor da camada; a cor é uma entrada da paleta (sem alfa próprio).
-        let overlay = {
-            let c = r.color("overlay", "color", Color::BLACK);
-            let opacity = r
+        // `dim` vale para a cor do escurecimento; a cor é uma entrada da paleta (sem alfa próprio).
+        let background = {
+            let color = r.color("background", "color", Color::BLACK);
+            let dim = r
                 .conf
-                .parse_with("overlay", "opacity", r.diag, |v| {
+                .parse_with("background", "dim", r.diag, |v| {
                     let n: f32 = v.trim().parse().map_err(|_| "número inválido".to_string())?;
                     if (0.0..=1.0).contains(&n) { Ok(n) } else { Err("use de 0 a 1".to_string()) }
                 })
                 .unwrap_or(0.6);
-            Color { a: c.a * opacity, ..c }
+            let blur = r
+                .conf
+                .parse_with("background", "blur", r.diag, |v| {
+                    let n: f32 = v.trim().parse().map_err(|_| "número inválido".to_string())?;
+                    if (0.0..=200.0).contains(&n) { Ok(n) } else { Err("use de 0 a 200".to_string()) }
+                })
+                .unwrap_or(20.0);
+            let rime_bg = r.conf.parse_with("background", "rime-bg", r.diag, value::boolean).unwrap_or(true);
+            let image = r.conf.get("background", "image").map(str::trim).filter(|p| !p.is_empty()).and_then(|p| {
+                let path = rime_core::paths::expand_home(p);
+                if path.is_file() {
+                    Some(path)
+                } else {
+                    let origin = r.conf.entry("background", "image").map(|e| e.origin.to_string()).unwrap_or_default();
+                    r.diag.warn(format!("{origin}: [background] image = {p}: arquivo não encontrado; usando só a cor"));
+                    None
+                }
+            });
+            Background { scrim: Color { a: color.a * dim, ..color }, blur, rime_bg, image }
         };
 
         let normal = r.look("normal", Look { background: Color::BLACK, foreground: fg, border: fg });
@@ -133,7 +185,7 @@ impl Style {
 
         Self {
             font_family,
-            overlay,
+            background,
             row_spacing: r.length("row", "spacing", 24.0),
             button,
             footer: TextStyle {
@@ -142,5 +194,55 @@ impl Style {
             },
             footer_alert: r.color("footer", "alert", fg),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rime_core::colors::DEFAULT_COLORS;
+
+    fn build(user: &str) -> (Style, Diagnostics) {
+        let mut d = Diagnostics::new("teste");
+        let cconf = Conf::parse(DEFAULT_COLORS, "colors", &mut d);
+        let palette = Palette::from_conf(&cconf, &mut d);
+        let mut conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        conf.merge(Conf::parse(user, "user", &mut d));
+        (Style::from_conf(&conf, &palette, &mut d), d)
+    }
+
+    #[test]
+    fn padrao_do_conf_embutido() {
+        let (s, d) = build("");
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(s.background.blur, 20.0);
+        assert!(s.background.rime_bg);
+        assert!(s.background.image.is_none());
+        // Sem imagem, a cor de escurecimento é a antiga camada (fundo com opacidade 0.6).
+        assert!((s.background.scrim.a - 0.6).abs() < 1e-6, "{}", s.background.scrim.a);
+    }
+
+    #[test]
+    fn valores_invalidos_avisam() {
+        let (s, d) = build("[background]\ndim = 3\nblur = -1\nimage = /nao/existe.png\n");
+        assert_eq!(d.messages().len(), 3, "{:?}", d.messages());
+        assert_eq!(s.background.blur, 20.0);
+        assert!(s.background.image.is_none());
+    }
+
+    #[test]
+    fn imagem_do_monitor_do_menu() {
+        let (s, _) = build("");
+        let current = vec![
+            ("DP-1".to_string(), PathBuf::from("/nao/existe/um.png")),
+            ("DP-2".to_string(), PathBuf::from("/nao/existe/dois.png")),
+        ];
+        // Sem arquivo no disco, nenhuma imagem do rime-bg é usada.
+        assert_eq!(s.background.image_for(Some("DP-2"), &current), None);
+        let (mut s, _) = build("");
+        s.background.image = Some(PathBuf::from("/caminho/da/config.png"));
+        assert_eq!(s.background.image_for(Some("DP-2"), &current), Some(PathBuf::from("/caminho/da/config.png")));
+        s.background.rime_bg = false;
+        assert_eq!(s.background.image_for(None, &current), Some(PathBuf::from("/caminho/da/config.png")));
     }
 }

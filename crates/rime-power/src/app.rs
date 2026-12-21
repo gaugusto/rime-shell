@@ -1,16 +1,19 @@
 //! Interface: uma linha de botões no centro de uma superfície layer-shell de tela cheia, sobre
-//! uma camada escura. Um clique fora dos botões fecha; Esc fecha.
+//! o fundo (a imagem do monitor desfocada, ou a área de trabalho) escurecido. Um clique fora dos
+//! botões fecha; Esc fecha.
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 use iced::keyboard::{self, key::Named, Key};
-use iced::widget::{column, container, image, mouse_area, row, svg, text, Space};
-use iced::{alignment, event, window, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
+use iced::widget::{column, container, image, mouse_area, row, stack, svg, text, Space};
+use iced::{alignment, event, window, ContentFit, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
 use iced_layershell::to_layer_message;
 use rime_core::icons::{Icon, IconFinder};
 
+use crate::background;
 use crate::config::Config;
 use crate::dbus::{self, Remote};
 use crate::menu::{ctrl_key, ActionId, ButtonState, Key as MenuKey, Menu, Outcome};
@@ -31,6 +34,8 @@ pub enum Message {
     Ignore,
     /// Pedido recebido pelo D-Bus (`Toggle` ou `Close`).
     Remote(Remote),
+    /// Imagem de fundo desfocada, pronta (`None` se não deu para carregar: fica só a cor).
+    Background(Option<image::Handle>),
 }
 
 /// Ícone já carregado de uma ação.
@@ -47,6 +52,8 @@ pub struct App {
     menu: Menu,
     /// Um por ação, na ordem de `cfg.actions`; `None` se o ícone não foi achado.
     icons: Vec<Option<IconHandle>>,
+    /// Imagem de fundo desfocada, se já estiver pronta.
+    background: Option<image::Handle>,
 }
 
 /// Fonte padrão definida pelo `.conf` (`[window] font`; vazio = a sans-serif do fontconfig).
@@ -55,12 +62,23 @@ pub fn base_font(style: &Style) -> Font {
 }
 
 impl App {
-    pub fn new(cfg: Config, style: Style) -> (Self, Task<Message>) {
+    /// `background` é a imagem já pronta e `pending` o arquivo a decodificar em segundo plano
+    /// (ver `background::initial`).
+    pub fn new(
+        cfg: Config,
+        style: Style,
+        background: Option<image::Handle>,
+        pending: Option<PathBuf>,
+    ) -> (Self, Task<Message>) {
         let font = base_font(&style);
         let finder = IconFinder::new();
         let icons = cfg.actions.iter().map(|a| a.icon.as_deref().and_then(|n| load_icon(&finder, n))).collect();
         let menu = Menu::new(cfg.slots(), cfg.selected);
-        (Self { cfg, style, font, menu, icons }, Task::none())
+        let task = match pending {
+            Some(path) => Task::perform(background::load(path, style.background.blur), Message::Background),
+            None => Task::none(),
+        };
+        (Self { cfg, style, font, menu, icons, background }, task)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -79,6 +97,12 @@ impl App {
             }
             Message::Close | Message::Remote(Remote::Toggle | Remote::Close) => iced::exit(),
             Message::Ignore => Task::none(),
+            Message::Background(handle) => {
+                if handle.is_some() {
+                    self.background = handle;
+                }
+                Task::none()
+            }
             // Mensagens de controle da superfície são tratadas pelo iced_layershell.
             _ => Task::none(),
         }
@@ -143,10 +167,18 @@ impl App {
         .width(Length::Fill)
         .height(Length::Fill);
 
-        let overlay = st.overlay;
-        let screen = container(content).width(Length::Fill).height(Length::Fill).style(move |_: &Theme| {
-            container::Style { background: Some(overlay.into()), ..container::Style::default() }
-        });
+        // Fundo: a imagem (se houver) ocupa a tela; por cima, a cor de escurecimento.
+        let scrim = st.background.scrim;
+        let mut layers = stack![].width(Length::Fill).height(Length::Fill);
+        if let Some(handle) = &self.background {
+            layers = layers.push(
+                image(handle.clone()).content_fit(ContentFit::Cover).width(Length::Fill).height(Length::Fill),
+            );
+        }
+        layers = layers.push(container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |_: &Theme| {
+            container::Style { background: Some(scrim.into()), ..container::Style::default() }
+        }));
+        let screen = layers.push(content);
         mouse_area(screen).on_press(Message::Close).into()
     }
 

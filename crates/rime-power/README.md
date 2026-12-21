@@ -2,7 +2,8 @@
 
 Menu de energia em tela cheia, com quatro ações: **Sair** da sessão do niri, **Suspender**,
 **Reiniciar** e **Desligar**. Cada uma é um botão grande com ícone e rótulo, numa linha no centro
-da tela, sobre uma camada escurecida. Veja `rime-power --help` e o `.conf` padrão em
+da tela, sobre o fundo do monitor (a imagem de fundo desfocada, como na tela de bloqueio, ou a área
+de trabalho) escurecido. Veja `rime-power --help` e o `.conf` padrão em
 [`rime-power.conf`](rime-power.conf) (`rime-power --print-default`).
 
 ## Uso
@@ -59,6 +60,23 @@ incluído (no niri, a última definição de uma tecla vale).
 
 Sem D-Bus da sessão, o menu abre normalmente, com um aviso, mas sem a alternância.
 
+## Fundo
+
+O fundo segue a tela de bloqueio do rime-lock: a imagem de fundo do monitor é desfocada e escurecida
+pela cor de `[background] color`. A imagem é a que o rime-bg mostra **no monitor do menu**:
+
+- com `--output NOME`, a do monitor NOME;
+- sem `--output`, a do monitor focado no niri (consultado pelo socket do IPC, pedido
+  `FocusedOutput`), que é o monitor onde o menu abre;
+- sem niri ou sem foco conhecido, a do primeiro monitor (em ordem de nome).
+
+Se o rime-bg não mostrar imagem nesse monitor, vale `image` (um caminho, se houver). Sem imagem, a
+cor de escurecimento fica por cima da área de trabalho.
+
+O menu abre já com a cor e troca pela imagem quando ela fica pronta. Se a cópia que o rime-bg grava
+(`lock.rgba`) for da mesma imagem, ela é usada direto, sem decodificar de novo; senão, a imagem
+original é decodificada e desfocada numa thread. Com `blur = 0`, a imagem aparece nítida.
+
 ## Como as ações são executadas
 
 Cada ação tem um `command` no `.conf`, rodado com `sh -c` em processo próprio (grupo de processos
@@ -94,7 +112,9 @@ arquivo usa o padrão embutido.
 
 - `[general]`: `order` (ordem dos botões, as quatro ações uma vez cada), `selected` (botão
   selecionado ao abrir) e `confirm-label` (texto do botão enquanto espera a confirmação).
-- `[overlay]`: `color` (um nome da paleta) e `opacity` (0 a 1) da camada escura sobre a tela.
+- `[background]`: `color` (um nome da paleta; cor do escurecimento), `rime-bg` (usar a imagem do
+  rime-bg no monitor do menu), `image` (caminho de uma imagem, vazio = nenhuma), `dim` (opacidade
+  do escurecimento, 0 a 1) e `blur` (desfoque da imagem em pixels da tela, 0 a 200; 0 desliga).
 - `[window]`: `font` (vazio = a sans-serif do fontconfig).
 - `[row]`: `spacing`, o espaço entre os botões.
 - `[button]`: `width`, `height`, `radius`, `border-width`, `spacing` (ícone e rótulo), `icon-size`,
@@ -118,7 +138,9 @@ Validação: `rime-power --check-config` lê o `.conf` e as cores e sai com 0 se
 ## Como funciona
 
 - Superfície layer-shell de tela cheia, na camada `overlay`, com teclado exclusivo. A tela inteira
-  fica escurecida atrás dos botões.
+  fica atrás dos botões, com o fundo e o escurecimento descritos em "Fundo".
+- O desfoque e a decodificação são de `rime_core::blur` (feature `blur`), que também usa o
+  rime-lock. A escolha do monitor e da imagem está em `src/background.rs` e `Background::image_for`.
 - Os botões, a seleção, a confirmação e a tradução das teclas são funções puras em
   `src/menu.rs`, com testes.
 - Com o ponteiro sobre um botão, ele é selecionado: o destaque de "hover" é o de selecionado, por

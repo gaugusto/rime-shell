@@ -13,6 +13,7 @@ ajuda de linha de comando e utilitários de ícones e fontes.
 | `colors` | `Palette`: paleta com nomes de cor, montada em três camadas. |
 | `theme` | Lista, seleção e leitura dos temas de cores. |
 | `watch` | (feature `watch`) aviso de mudança do tema e das cores, sem polling. |
+| `blur` | (feature `blur`) decodificação e desfoque da imagem de fundo. |
 | `cli` | Opções comuns (`-c`, `--check-config`, `--print-default`, `-h`, `-V`). |
 | `icons`, `wallpaper`, `reader` | Utilitários usados pelos programas. |
 | `fontconfig`, `iced_ext` | (feature `iced`) fonte padrão via fontconfig e conversões para iced. |
@@ -23,6 +24,7 @@ ajuda de linha de comando e utilitários de ícones e fontes.
 |---|---|---|
 | `iced` | não | Conversões de cor e fonte para tipos do iced; consulta ao fontconfig. Não ligada no `rime-idle`. |
 | `watch` | não | Módulo `watch` (`palette_changes`), com as dependências `notify` e `futures-channel`. |
+| `blur` | não | Módulo `blur` (`blurred`, `decode_rgba`, `load_blurred`): fundo desfocado do rime-lock e do rime-power, com a crate `image`. |
 
 ## Paleta e temas
 
