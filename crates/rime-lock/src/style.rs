@@ -28,7 +28,6 @@ pub struct InputStyle {
     pub border_focus: Color,
     pub border_checking: Color,
     pub border_error: Color,
-    pub key_highlight: Color,
     pub feedback: std::time::Duration,
     pub shake: std::time::Duration,
     pub shake_distance: f32,
@@ -125,7 +124,6 @@ impl Settings {
             border_focus: color(&mut r, "input", "border-focus", border),
             border_checking: color(&mut r, "input", "border-checking", border),
             border_error: color(&mut r, "input", "border-error", border),
-            key_highlight: color(&mut r, "input", "key-highlight", border),
             feedback: r.duration("input", "feedback", std::time::Duration::from_millis(250)),
             shake: r.duration("input", "shake", std::time::Duration::from_millis(450)),
             shake_distance: r.length("input", "shake-distance", 12.0),
@@ -219,7 +217,6 @@ mod tests {
         assert_eq!(s.input.border_focus, Color::from_rgb8(0x7a, 0xa2, 0xf7));
         assert_eq!(s.clock.size, 72.0);
         assert_eq!(s.input.placeholder_text, "Senha");
-        assert_eq!(s.input.key_highlight, Color::from_rgb8(0xbb, 0x9a, 0xf7));
         assert_eq!(s.input.feedback, std::time::Duration::from_millis(250));
         assert_eq!(s.input.shake, std::time::Duration::from_millis(450));
         assert_eq!(s.message.warning, Color::from_rgb8(0xe0, 0xaf, 0x68));

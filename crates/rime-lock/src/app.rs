@@ -399,14 +399,12 @@ impl App {
             for _ in 0..count - 1 {
                 dots = dots.push(dot(d, i.foreground));
             }
-            let (size, color) = match progress {
-                Some(t) => {
-                    let k = 1.0 - fade(t);
-                    ((d * (1.0 + 0.8 * k)).round(), mix(i.foreground, i.key_highlight, k))
-                }
-                None => (d, i.foreground),
-            };
-            dots.push(dot(size, color)).into()
+            let size = match progress {
+                Some(t) => d * (1.0 + 0.8 * (1.0 - fade(t))),
+                None => d,
+            }
+            .round();
+            dots.push(dot(size, i.foreground)).into()
         };
 
         let base = match self.status {
@@ -429,12 +427,6 @@ impl App {
             })
             .into()
     }
-}
-
-/// Mistura `a` com `b` na proporção `k` (0 = só `a`, 1 = só `b`).
-fn mix(a: Color, b: Color, k: f32) -> Color {
-    let k = k.clamp(0.0, 1.0);
-    Color { r: a.r + (b.r - a.r) * k, g: a.g + (b.g - a.g) * k, b: a.b + (b.b - a.b) * k, a: a.a + (b.a - a.a) * k }
 }
 
 /// Teclas de qualquer monitor viram ações sobre a senha.
@@ -461,18 +453,4 @@ fn on_event(event: Event, _status: event::Status, window: window::Id) -> Option<
         }
     };
     Some(Message::Key(action))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn mix_colors() {
-        let (a, b) = (Color::BLACK, Color::WHITE);
-        assert_eq!(mix(a, b, 0.0), a);
-        assert_eq!(mix(a, b, 1.0), b);
-        assert_eq!(mix(a, b, 0.5).r, 0.5);
-        assert_eq!(mix(a, b, 2.0), b);
-    }
 }
