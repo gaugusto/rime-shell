@@ -1,18 +1,25 @@
 # rime-calendar
 
-Calendário mensal em layer-shell. Mostra o mês atual com o dia de hoje destacado, e
-permite avançar e voltar meses. Veja `rime-calendar --help` e o `.conf` padrão em
+Calendário mensal em layer-shell, em formato paisagem. À esquerda da grade, um painel mostra o
+dia de hoje em destaque; a grade mostra o mês atual, com o dia de hoje destacado, e permite
+avançar e voltar meses. Veja `rime-calendar --help` e o `.conf` padrão em
 [`rime-calendar.conf`](rime-calendar.conf) (`rime-calendar --print-default`).
 
 ```
-     ‹          Dezembro 2026          ›
-   Dom  Seg  Ter  Qua  Qui  Sex  Sáb
-    29   30    1    2    3    4    5
-     6    7    8    9   10   11   12
-    ...
+  ┌────────────────────────────────────────────────────────────┐
+  │  ┌──────────┐ │       ‹          Dezembro 2026          ›  │
+  │  │    20    │ │    Dom  Seg  Ter  Qua  Qui  Sex  Sáb      │
+  │  │  Domingo │ │     29   30    1    2    3    4    5     │
+  │  │ Dezembro │ │      6    7    8    9   10   11   12     │
+  │  │   2026   │ │    ...                                    │
+  │  └──────────┘ │                                           │
+  └────────────────────────────────────────────────────────────┘
 ```
 
-(Números de semana só aparecem com `week-numbers = true`; a grade sempre tem seis semanas.)
+O painel de hoje (número grande, dia da semana e mês de ano) fica centralizado na altura da
+grade, separado dela por um divisor vertical. Com `[today-panel] show = false`, some o painel e o
+divisor, e a grade fica sozinha. (Números de semana só aparecem com `week-numbers = true`; a grade
+sempre tem seis semanas.)
 
 ## Uso
 
@@ -27,7 +34,7 @@ Um clique fora do painel fecha. Teclas:
 |---|---|
 | `←` `→`, `PgUp` `PgDn`, `h` `l` | Mês anterior / seguinte |
 | `↑` `↓` | Ano anterior / seguinte |
-| `Home`, `t` | Volta ao mês atual (o título e o botão **Hoje** também voltam) |
+| `Home`, `t` | Volta ao mês atual (o título, o botão **Hoje** e o painel de hoje também voltam) |
 | `Esc`, `q` | Fecha |
 
 ## Abrir e fechar com um atalho
@@ -65,9 +72,16 @@ no arquivo usa o padrão embutido.
   (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`,
   `bottom-right`; padrão `top`) e `margin` (vertical horizontal, padrão `36 0`, logo abaixo
   de uma barra de 32 px).
-- `[window]`, `[header]`, `[weekdays]`, `[days]`, `[today]`, `[week-numbers]`, `[footer]`:
-  fonte, tamanhos, espaçamentos, raio e cores. Todas as cores são **nomes** da paleta
+- `[window]`, `[header]`, `[weekdays]`, `[days]`, `[today]`, `[today-panel]`, `[week-numbers]`,
+  `[footer]`: fonte, tamanhos, espaçamentos, raio e cores. Todas as cores são **nomes** da paleta
   (`~/.config/rime-shell/colors.conf`), como nos outros programas.
+- `[days]`: `width` (padrão 48) e `height` (padrão 30) de cada célula, que é retangular. O dia de
+  hoje é um retângulo arredondado com essas mesmas medidas (o `radius` vale para ambos).
+  A chave antiga `size` não existe mais e gera aviso de "desconhecida".
+- `[today-panel]`: `show`, `width` (padrão 140), `spacing` (espaço entre o painel e a grade, padrão
+  28; o divisor fica no meio), `day-font-size` (44), `day-font-weight` (bold), `font-size` (das linhas de texto),
+  `day-foreground` (accent), `foreground` (dia da semana), `muted` (mês de ano) e `divider`
+  (border). Clicar no painel volta ao mês atual.
 
 Cores do dia atual: `[today]` com `today-background` (padrão `accent`) e `today-foreground`
 (padrão `background`). Fins de semana usam `weekend-foreground` (padrão `foreground-dim`); se

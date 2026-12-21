@@ -30,8 +30,9 @@ pub struct Style {
 
     pub weekday: TextStyle,
 
-    /// Lado da célula do dia (são quadradas).
-    pub cell: f32,
+    /// Tamanho da célula do dia (retangular): largura e altura.
+    pub cell_width: f32,
+    pub cell_height: f32,
     pub day_size: f32,
     pub day_radius: f32,
     pub foreground: Color,
@@ -45,7 +46,27 @@ pub struct Style {
     pub week_width: f32,
     pub week_color: Color,
 
+    /// Painel "hoje" à esquerda da grade; `None` com `[today-panel] show = false`.
+    pub today_panel: Option<TodayPanelStyle>,
+
     pub footer: TextStyle,
+}
+
+/// Painel lateral com o dia de hoje: número grande, dia da semana e mês de ano.
+#[derive(Debug, Clone, Copy)]
+pub struct TodayPanelStyle {
+    /// Largura do painel (a grade e o cabeçalho ficam à direita dele).
+    pub width: f32,
+    /// Espaço entre o painel e a grade; o divisor fica no meio.
+    pub spacing: f32,
+    pub day_size: f32,
+    pub day_weight: Weight,
+    pub day_color: Color,
+    /// Tamanho das linhas de texto (dia da semana e mês de ano).
+    pub font_size: f32,
+    pub foreground: Color,
+    pub muted: Color,
+    pub divider: Color,
 }
 
 /// Leitor tipado sobre o `.conf`: valores inválidos geram aviso e usam o padrão.
@@ -67,6 +88,10 @@ impl Reader<'_> {
 
     fn weight(&mut self, section: &str, key: &str, fallback: Weight) -> Weight {
         self.conf.parse_with(section, key, self.diag, |v| value::font_weight(v).map(weight)).unwrap_or(fallback)
+    }
+
+    fn boolean(&mut self, section: &str, key: &str, fallback: bool) -> bool {
+        self.conf.parse_with(section, key, self.diag, value::boolean).unwrap_or(fallback)
     }
 }
 
@@ -96,7 +121,7 @@ impl Style {
             border: r.color("window", "border", fg),
             border_width: r.length("window", "border-width", 1.0),
             radius: r.length("window", "radius", 12.0),
-            padding: r.length("window", "padding", 12.0),
+            padding: r.length("window", "padding", 16.0),
             spacing: r.length("window", "spacing", 8.0),
             font_family,
 
@@ -111,7 +136,8 @@ impl Style {
                 color: r.color("weekdays", "muted", fg),
             },
 
-            cell: r.length("days", "size", 34.0),
+            cell_width: r.length("days", "width", 48.0),
+            cell_height: r.length("days", "height", 30.0),
             day_size: r.length("days", "font-size", 13.0),
             day_radius: r.length("days", "radius", 8.0),
             foreground: r.color("days", "foreground", fg),
@@ -123,6 +149,22 @@ impl Style {
             week_size: r.length("week-numbers", "font-size", 11.0),
             week_width: r.length("week-numbers", "width", 28.0),
             week_color: r.color("week-numbers", "muted", fg),
+
+            today_panel: {
+                let show = r.boolean("today-panel", "show", true);
+                let panel = TodayPanelStyle {
+                    width: r.length("today-panel", "width", 140.0),
+                    spacing: r.length("today-panel", "spacing", 28.0),
+                    day_size: r.length("today-panel", "day-font-size", 44.0),
+                    day_weight: r.weight("today-panel", "day-font-weight", Weight::Bold),
+                    day_color: r.color("today-panel", "day-foreground", fg),
+                    font_size: r.length("today-panel", "font-size", 14.0),
+                    foreground: r.color("today-panel", "foreground", fg),
+                    muted: r.color("today-panel", "muted", fg),
+                    divider: r.color("today-panel", "divider", fg),
+                };
+                show.then_some(panel)
+            },
 
             footer: TextStyle {
                 size: r.length("footer", "font-size", 11.0),
