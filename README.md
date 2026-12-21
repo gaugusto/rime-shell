@@ -12,6 +12,7 @@ Conjunto de programas para o desktop Wayland (pensado para o [niri](https://gith
 | `rime-bg` | Plano de fundo: imagem ou pasta de imagens em cada monitor | ✅ pronto |
 | `rime-calendar` | Calendário mensal: um atalho abre e fecha (instância única pelo D-Bus) | ✅ pronto |
 | `rime-power` | Menu de energia em tela inteira: sair, suspender, reiniciar, desligar (um atalho abre e fecha) | ✅ pronto |
+| `rime-osd` | OSD de volume e brilho (ícone, barra e porcentagem); brilho por DDC/CI próprio | ✅ pronto |
 
 ## Estrutura
 
@@ -20,7 +21,7 @@ rime-shell/
 ├── Cargo.toml                 workspace (versões e dependências compartilhadas)
 ├── config/colors.conf         modelo dos ajustes de cores do usuário (comentado)
 ├── config/themes/             temas embutidos: catppuccin-mocha, dracula, gruvbox-dark, nord, tokyonight-storm
-├── config/systemd/            unidades do systemd do usuário (rime-notify, rime-bar, rime-idle, rime-bg)
+├── config/systemd/            unidades do systemd do usuário (rime-notify, rime-bar, rime-idle, rime-bg, rime-osd)
 └── crates/
     ├── rime-core/             biblioteca comum: formato .conf, caminhos XDG, paleta, CLI
     ├── rime-launcher/         rime-launcher.conf + src/
@@ -30,7 +31,8 @@ rime-shell/
     ├── rime-bar/              rime-bar.conf     + src/
     ├── rime-bg/               rime-bg.conf      + src/
     ├── rime-calendar/         rime-calendar.conf + src/
-    └── rime-power/            rime-power.conf    + src/
+    ├── rime-power/            rime-power.conf    + src/
+    └── rime-osd/              rime-osd.conf      + src/
 vendor/iced_layershell/        cópia com correção (veja vendor/README.md)
 vendor/iced_sessionlock/       cópia com a mesma correção
 vendor/sessionlockev/          cópia com os eventos locked/finished do bloqueio
@@ -101,7 +103,7 @@ cargo test --workspace && cargo clippy --workspace --all-targets
 
 ## Iniciar com a sessão
 
-Os programas que ficam rodando (rime-notify, rime-bar, rime-idle e rime-bg) têm unidades
+Os programas que ficam rodando (rime-notify, rime-bar, rime-idle, rime-bg e rime-osd) têm unidades
 do systemd do usuário em [`config/systemd/`](config/systemd/), ligadas ao `niri.service`:
 sobem com o niri, param com ele (`PartOf=graphical-session.target`) e são reiniciadas se
 caírem. Precisa do niri iniciado como serviço (`niri-session`, o padrão dos gerenciadores
@@ -115,6 +117,7 @@ systemctl --user add-wants niri.service rime-notify.service
 systemctl --user add-wants niri.service rime-bar.service
 systemctl --user add-wants niri.service rime-idle.service
 systemctl --user add-wants niri.service rime-bg.service
+systemctl --user add-wants niri.service rime-osd.service
 ```
 
 As unidades chamam `%h/.cargo/bin/<programa>`. Não use também `spawn-at-startup` para
@@ -139,6 +142,7 @@ journalctl --user -u rime-idle -f           # avisos e erros
 - **rime-lock**: feito (veja [`crates/rime-lock/README.md`](crates/rime-lock/README.md)). Próximos passos: nenhum pendente.
 - **rime-idle**: feito (veja [`crates/rime-idle/README.md`](crates/rime-idle/README.md)). As etapas `[timeout.*]` do arquivo do usuário substituem as padrão.
 - **rime-bar**: feito (veja [`crates/rime-bar/README.md`](crates/rime-bar/README.md)). Módulos prontos: workspaces, áudio (volume e mudo da saída padrão), relógio (o clique abre o rime-calendar), notificações (contador da central), temas (menu que troca o tema de cores de todo o rime-shell) e CPU/memória (porcentagem de uso, lida por intervalo). Próximos: janela ativa, rede, bateria, bandeja e comandos próprios.
+- **rime-osd**: feito (veja [`crates/rime-osd/README.md`](crates/rime-osd/README.md)). OSD de volume (acompanha o sink padrão, sem atalho novo) e de brilho (DDC/CI próprio, `rime-osd brightness up|down|N`, nome `org.rimeshell.Osd`).
 - **rime-bg**: feito (veja [`crates/rime-bg/README.md`](crates/rime-bg/README.md)). Próximos passos possíveis: transição suave entre imagens e um comando para pular para a próxima imagem da pasta.
 
 ## Licença

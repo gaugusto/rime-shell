@@ -31,6 +31,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 | `rime-bg` | Plano de fundo por monitor (imagem ou pasta com rodízio) | iced_layershell, IPC do niri, image |
 | `rime-calendar` | Calendário mensal em layer-shell, instância única (alterna pelo D-Bus; abre pela barra ou por atalho) | iced_layershell, chrono (unstable-locales), zbus (service) |
 | `rime-power` | Menu de energia em tela inteira (sair, suspender, reiniciar, desligar), instância única pelo D-Bus; abre por atalho | iced_layershell, zbus (service), IPC do niri, rime-core `blur` |
+| `rime-osd` | OSD de volume e brilho (ícone, barra, porcentagem); daemon com `org.rimeshell.Osd`, a CLI `brightness` fala com ele | iced_layershell (daemon, superfície sob demanda), libpulse (sink padrão), zbus (service), DDC/CI próprio sobre `/dev/i2c-N` (libc) |
 
 Os próximos trabalhos estão em [`TODO.md`](TODO.md) (módulos da rime-bar: áudio,
 calendário, CPU/memória) e na seção "Planos por módulo" do README.
@@ -162,6 +163,16 @@ Regras de configuração que o código precisa respeitar:
   reaparece ao voltar da suspensão. `--dry-run` imprime o comando em vez de rodar (use-o
   em qualquer teste). Ícones: `rime_core::icons::IconFinder::find_in`, que procura também
   em `actions`/`status` e nas pastas `symbolic/` (Adwaita).
+- **rime-osd**: o volume tem um observador da libpulse duplicado do módulo de áudio da
+  rime-bar (decisão: não extrair para o rime-core sem mudar a barra). Mostra o OSD só se o
+  volume ou o mudo do mesmo sink mudou (`volume::changed`). O brilho é DDC/CI próprio
+  (`ddc.rs`): o barramento de cada saída é casado pela EDID (`monitors.rs`, só barramentos
+  NVIDIA/AMDGPU/i915, nunca SMBus). A resposta ao Get VCP tem checksum com seed `0x50` (o
+  host), não zero. Os pedidos de brilho vão para uma thread (`brightness.rs`) por um canal
+  que guarda só o **alvo mais novo de cada monitor** (apertos rápidos são coalescidos; o passo
+  é por monitor, sobre o próprio valor, e o OSD mostra o do monitor com foco). A CLI nunca faz DDC:
+  sem o daemon, sai com erro. `rime-osd --probe` só lê. Teste de escrita: só regravar o
+  valor lido.
 
 ## vendor/ (dependências corrigidas)
 
@@ -184,7 +195,7 @@ Remover cada cópia quando a versão oficial trouxer a correção.
 ## Testes manuais e cuidados
 
 - **Ambiente real do usuário**: niri com dois monitores 3440x1440, escala 1 (DP-1 e
-  DP-2). Os programas de longa duração (rime-notify, rime-bar, rime-idle, rime-bg) rodam
+  DP-2). Os programas de longa duração (rime-notify, rime-bar, rime-idle, rime-bg, rime-osd) rodam
   como unidades do systemd do usuário (`config/systemd/`), ligadas ao `niri.service`.
   Não os inicie em duplicata; para testar uma versão nova, prefira
   `cargo install` + `systemctl --user restart`, ou peça ao usuário.

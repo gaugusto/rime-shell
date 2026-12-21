@@ -8,9 +8,9 @@
       da barra ou pelo atalho do niri (Mod+Alt+C).
 - [x] Módulo de uso de CPU/memória: porcentagem de uso da CPU e da memória,
       atualizada de tempos em tempos (`cpu` e `memory`, com `interval`).
-- [ ] OSD: indicador visual temporário (ícone + barra de nível) ao alterar o volume e o
-      brilho da tela, inclusive pelas teclas de mídia. Decidir se fica na rime-bar ou
-      vira um programa próprio (rime-osd) acionado pelos atalhos do niri.
+- [x] OSD: indicador visual temporário (ícone + barra de nível) ao alterar o volume e o
+      brilho da tela, inclusive pelas teclas de mídia. Virou o programa próprio rime-osd
+      (volume pelo sink padrão; brilho por DDC/CI com `rime-osd brightness`).
 - [x] Módulo de temas: ícone de paleta que abre um menu com os temas, cada um com seis
       quadradinhos de prévia das cores; clicar aplica o tema em todo o rime-shell.
 - [x] Recarga das cores ao vivo ao trocar o tema, preservando o estado dos módulos

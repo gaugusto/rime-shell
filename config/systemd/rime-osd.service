@@ -1,0 +1,12 @@
+[Unit]
+Description=rime-osd: OSD de volume e brilho do rime-shell
+PartOf=graphical-session.target
+After=graphical-session.target
+Requisite=graphical-session.target
+
+[Service]
+ExecStart=%h/.cargo/bin/rime-osd
+Restart=on-failure
+RestartSec=2
+Type=dbus
+BusName=org.rimeshell.Osd

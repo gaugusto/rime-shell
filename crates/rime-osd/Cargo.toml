@@ -1,0 +1,22 @@
+[package]
+name = "rime-osd"
+description = "OSD de volume e brilho do rime-shell (ícone, barra e porcentagem) com DDC/CI próprio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+# watch: recarga ao vivo das cores (rime_core::watch::palette_changes).
+rime-core = { workspace = true, features = ["iced", "watch"] }
+iced = { workspace = true }
+# Superfície layer-shell do OSD, criada ao mostrar e removida ao esconder.
+iced_layershell = { version = "0.19", default-features = false }
+# Interface de controle (org.rimeshell.Osd) e cliente da CLI, no D-Bus da sessão.
+zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
+tokio = { version = "1", features = ["rt", "time"] }
+# Módulo volume: conexão com o servidor PulseAudio (ou pipewire-pulse) pela libpulse.
+libpulse-binding = "2.30"
+# DDC/CI: ioctl I2C_SLAVE sobre /dev/i2c-N (único uso de unsafe, em ddc.rs).
+libc = "0.2"
+# Resposta do IPC do niri (monitor focado).
+serde_json = "1"

@@ -3559,6 +3559,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rime-osd"
+version = "0.1.0"
+dependencies = [
+ "iced",
+ "iced_layershell",
+ "libc",
+ "libpulse-binding",
+ "rime-core",
+ "serde_json",
+ "tokio",
+ "zbus 6.8.0",
+]
+
+[[package]]
 name = "rime-power"
 version = "0.1.0"
 dependencies = [
