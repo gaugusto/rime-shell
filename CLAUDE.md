@@ -29,6 +29,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 | `rime-idle` | Daemon de inatividade (ext-idle-notify-v1 + logind), sem interface | wayland-client, zbus, tokio — **não usa iced** |
 | `rime-bar` | Barra modular por monitor (workspaces, relógio, notificações) | iced_layershell, IPC do niri, zbus |
 | `rime-bg` | Plano de fundo por monitor (imagem ou pasta com rodízio) | iced_layershell, IPC do niri, image |
+| `rime-calendar` | Calendário mensal em layer-shell, instância única (alterna pelo D-Bus; abre pela barra ou por atalho) | iced_layershell, chrono (unstable-locales), zbus (service) |
 
 Os próximos trabalhos estão em [`TODO.md`](TODO.md) (módulos da rime-bar: áudio,
 calendário, CPU/memória) e na seção "Planos por módulo" do README.
@@ -132,6 +133,12 @@ Regras de configuração que o código precisa respeitar:
   `palette_changes` (tema e `colors.conf`); decodifica imagens numa
   thread; mantém a imagem anterior desenhada por 3 s após a troca (o iced envia imagens
   grandes à GPU em segundo plano).
+- **rime-calendar**: a lógica da grade (dias, semana inicial, número ISO, mês anterior e
+  seguinte) fica em `src/calendar.rs`, sem interface, com testes. A instância única usa o
+  nome `org.rimeshell.Calendar`, pedido com `DO_NOT_QUEUE` numa thread com runtime próprio
+  (não pelo `Builder::name`, que entra na fila); quem não consegue o nome chama `Toggle` e
+  sai. A superfície é de tela cheia e transparente (como o menu de temas da rime-bar);
+  o painel fica em `position`/`margin`. `--output` usa `StartMode::TargetScreen`.
 
 ## vendor/ (dependências corrigidas)
 

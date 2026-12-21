@@ -21,7 +21,7 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 |---|---|---|
 | `workspaces` | Workspaces do niri (do monitor da barra ou de todos), com cores para foco, visível, vazio e urgente | clique foca; rolar troca para o vizinho |
 | `audio` | Ícone de alto-falante (com ondas conforme o nível; riscado no mudo, em 0 ou sem servidor) e o volume da saída padrão em porcentagem (`format`) | rolar muda o volume (`step`); clique esquerdo alterna o mudo; clique direito roda `right-click` (padrão `pavucontrol`) |
-| `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique alterna para `format-alt` |
+| `clock` | Data e hora no formato do strftime, com nomes no idioma do sistema (`locale`) | clique esquerdo roda `left-click` (padrão: `rime-calendar`); clique direito alterna para `format-alt` |
 | `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`) e com a central aberta (`open-background`); sino cortado com o "não perturbe" (`dnd-foreground`) | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
 | `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓ | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
 
@@ -61,6 +61,15 @@ O `notifications` fala com o rime-notify pelo D-Bus da sessão (interface
 `org.rimeshell.Notifications`): lê o estado ao iniciar e acompanha o sinal `Changed`, sem
 consultar de tempos em tempos. Sem o rime-notify, o sino fica com `offline-foreground` e
 volta sozinho quando ele inicia.
+
+### Relógio
+
+O módulo `clock` mostra a data e a hora. O clique esquerdo roda `left-click`, por padrão
+`rime-calendar --output {output}`, que abre o calendário no monitor da barra clicada (o
+`{output}` vira o nome desse monitor, ex.: `DP-1`). O comando roda por `sh -c`, em segundo
+plano, como o `right-click` do áudio; vazio desliga a ação. O clique direito alterna para
+`format-alt`, se houver. O `rime-calendar` precisa estar instalado (`cargo install --path
+crates/rime-calendar`) e no PATH da sessão, ou `left-click` deve usar o caminho completo.
 
 ### Áudio
 

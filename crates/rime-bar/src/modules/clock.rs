@@ -1,4 +1,5 @@
-//! Relógio: data e hora no formato do strftime, com um formato alternativo no clique.
+//! Relógio: data e hora no formato do strftime. Clique esquerdo roda `left-click` (padrão
+//! `rime-calendar --output {output}`, desanexado); clique direito alterna para `format-alt`.
 
 use std::time::Duration;
 
@@ -8,16 +9,20 @@ use iced::widget::{mouse_area, text};
 use iced::{mouse, Element, Subscription, Task};
 use rime_core::reader::Reader;
 
-use super::{Common, Context};
+use super::{spawn, Common, Context};
 
-pub const KEYS: &[&str] = &["format", "format-alt", "locale"];
+pub const KEYS: &[&str] = &["format", "format-alt", "locale", "left-click"];
 
 const DEFAULT_FORMAT: &str = "%a %d %b  %H:%M";
+const DEFAULT_LEFT_CLICK: &str = "rime-calendar --output {output}";
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Tick,
+    /// Clique direito: alterna o formato alternativo.
     Toggle,
+    /// Clique esquerdo: roda `left-click` no monitor `output` (a barra que foi clicada).
+    Launch { output: String },
 }
 
 pub struct Clock {
@@ -25,6 +30,8 @@ pub struct Clock {
     format: String,
     format_alt: Option<String>,
     locale: Locale,
+    /// Comando do clique esquerdo, com `{output}` ainda não substituído (`None` = sem ação).
+    left_click: Option<String>,
     alt: bool,
     text: String,
 }
@@ -51,8 +58,21 @@ impl Clock {
                 if v.trim().is_empty() { Ok(system_locale()) } else { parse_locale(v) }
             })
             .unwrap_or_else(system_locale);
-        let mut clock =
-            Self { common, format, format_alt: format_alt.flatten(), locale, alt: false, text: String::new() };
+        // Ausente = padrão; presente e vazia = nenhuma ação no clique esquerdo.
+        let left_click = match r.conf.get(section, "left-click") {
+            None => Some(DEFAULT_LEFT_CLICK.to_string()),
+            Some(v) if v.trim().is_empty() => None,
+            Some(v) => Some(v.trim().to_string()),
+        };
+        let mut clock = Self {
+            common,
+            format,
+            format_alt: format_alt.flatten(),
+            locale,
+            left_click,
+            alt: false,
+            text: String::new(),
+        };
         clock.refresh();
         clock
     }
@@ -79,6 +99,11 @@ impl Clock {
         match message {
             Message::Tick => {}
             Message::Toggle => self.alt = !self.alt && self.format_alt.is_some(),
+            Message::Launch { output } => {
+                if let Some(template) = &self.left_click {
+                    spawn::detached(&command_for(template, &output), "relógio");
+                }
+            }
         }
         self.refresh();
         Task::none()
@@ -86,12 +111,17 @@ impl Clock {
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
         let label = text(&self.text).size(self.common.font_size).font(ctx.font).color(self.common.foreground);
-        let area = mouse_area(label);
-        if self.format_alt.is_some() {
-            area.on_press(Message::Toggle).interaction(mouse::Interaction::Pointer).into()
-        } else {
-            area.into()
+        let mut area = mouse_area(label);
+        if self.left_click.is_some() {
+            area = area.on_press(Message::Launch { output: ctx.output.to_string() });
         }
+        if self.format_alt.is_some() {
+            area = area.on_right_press(Message::Toggle);
+        }
+        if self.left_click.is_some() || self.format_alt.is_some() {
+            area = area.interaction(mouse::Interaction::Pointer);
+        }
+        area.into()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
@@ -129,6 +159,11 @@ fn has_seconds(format: &str) -> bool {
                 | Item::Fixed(chrono::format::Fixed::Nanosecond)
         )
     }) || ["%T", "%X", "%r", "%c", "%+"].iter().any(|s| format.contains(s))
+}
+
+/// Troca `{output}` pelo nome do monitor. O nome vem do niri (ex.: `DP-1`), sem espaços.
+fn command_for(template: &str, output: &str) -> String {
+    template.replace("{output}", output)
 }
 
 /// Formato inválido faria o chrono entrar em pânico na hora de desenhar; aqui vira aviso.
@@ -170,6 +205,13 @@ mod tests {
     }
 
     #[test]
+    fn output_placeholder() {
+        assert_eq!(command_for(DEFAULT_LEFT_CLICK, "DP-1"), "rime-calendar --output DP-1");
+        assert_eq!(command_for("pavucontrol", "DP-1"), "pavucontrol");
+        assert_eq!(command_for("x {output} {output}", "DP-2"), "x DP-2 DP-2");
+    }
+
+    #[test]
     fn adopt_state_keeps_alt_format() {
         let common = Common {
             foreground: Color::WHITE,
@@ -183,6 +225,7 @@ mod tests {
             format: DEFAULT_FORMAT.to_string(),
             format_alt: format_alt.map(str::to_string),
             locale: Locale::POSIX,
+            left_click: None,
             alt,
             text: String::new(),
         };

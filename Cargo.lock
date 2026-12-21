@@ -3491,6 +3491,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rime-calendar"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "iced",
+ "iced_layershell",
+ "rime-core",
+ "tokio",
+ "zbus 6.8.0",
+]
+
+[[package]]
 name = "rime-core"
 version = "0.1.0"
 dependencies = [
