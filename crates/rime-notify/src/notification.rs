@@ -165,16 +165,43 @@ fn parse_image_data(value: &OwnedValue) -> Option<RawImage> {
     let value = value.try_clone().ok()?;
     let (width, height, rowstride, has_alpha, bits, channels, data): (i32, i32, i32, bool, i32, i32, Vec<u8>) =
         value.try_into().ok()?;
-    if width <= 0 || height <= 0 || bits != 8 || !(3..=4).contains(&channels) || (has_alpha && channels != 4) {
+    raw_image(width, height, rowstride, has_alpha, bits, channels, &data)
+}
+
+/// Parte pura de `image-data`: confere as dimensões e os bytes e converte para RGBA. Valores
+/// malformados (rowstride não positivo, dados curtos, contas que estouram) devolvem `None`;
+/// nenhuma conta usa aritmética sem verificação, para não haver pânico em debug ou release.
+fn raw_image(
+    width: i32,
+    height: i32,
+    rowstride: i32,
+    has_alpha: bool,
+    bits: i32,
+    channels: i32,
+    data: &[u8],
+) -> Option<RawImage> {
+    if width <= 0
+        || height <= 0
+        || rowstride <= 0
+        || bits != 8
+        || !(3..=4).contains(&channels)
+        || (has_alpha && channels != 4)
+    {
         return None;
     }
     let (w, h, stride, ch) = (width as usize, height as usize, rowstride as usize, channels as usize);
-    if stride < w * ch || data.len() < stride * (h - 1) + w * ch {
+    let row_bytes = w.checked_mul(ch)?;
+    if stride < row_bytes {
         return None;
     }
-    let mut rgba = Vec::with_capacity(w * h * 4);
+    // A última linha não tem enchimento: basta chegar até o fim dos pixels dela.
+    let needed = (h - 1).checked_mul(stride)?.checked_add(row_bytes)?;
+    if data.len() < needed {
+        return None;
+    }
+    let mut rgba = Vec::with_capacity(w.checked_mul(h)?.checked_mul(4)?);
     for y in 0..h {
-        let row = &data[y * stride..y * stride + w * ch];
+        let row = &data[y * stride..][..row_bytes];
         for px in row.chunks_exact(ch) {
             rgba.extend_from_slice(&[px[0], px[1], px[2], if ch == 4 { px[3] } else { 255 }]);
         }
@@ -325,5 +352,61 @@ mod tests {
         let img = parse_image_data(&v).unwrap();
         assert_eq!((img.width, img.height), (2, 1));
         assert_eq!(img.rgba, vec![255, 0, 0, 255, 0, 255, 0, 255]);
+    }
+
+    /// Monta o `Variant` de `image-data` como o D-Bus entrega.
+    fn image_variant(width: i32, height: i32, rowstride: i32, alpha: bool, channels: i32, data: Vec<u8>) -> OwnedValue {
+        let s = Structure::from((width, height, rowstride, alpha, 8i32, channels, data));
+        OwnedValue::try_from(Value::Structure(s)).unwrap()
+    }
+
+    #[test]
+    fn image_data_rowstride_negativo_nao_entra_em_panico() {
+        // Caso reproduzido: rowstride -1 virava usize gigante e estourava o slice.
+        let v = image_variant(2, 2, -1, false, 3, vec![0; 12]);
+        assert!(parse_image_data(&v).is_none());
+        assert!(raw_image(2, 2, 0, false, 8, 3, &[0; 12]).is_none());
+        assert!(raw_image(2, 2, i32::MIN, false, 8, 3, &[0; 12]).is_none());
+    }
+
+    #[test]
+    fn image_data_dados_malformados() {
+        // Dimensões enormes com dados curtos: as contas estouram, mas não podem dar pânico.
+        assert!(raw_image(i32::MAX, i32::MAX, i32::MAX, false, 8, 3, &[0; 12]).is_none());
+        assert!(raw_image(i32::MAX, i32::MAX, 3, false, 8, 3, &[0; 12]).is_none());
+        assert!(raw_image(1, i32::MAX, i32::MAX, false, 8, 3, &[0; 12]).is_none());
+        // Um byte a menos que o necessário (2 linhas de 6 bytes, rowstride 6 = 12 bytes).
+        assert!(raw_image(2, 2, 6, false, 8, 3, &[0; 11]).is_none());
+        assert!(raw_image(2, 2, 6, false, 8, 3, &[0; 12]).is_some());
+        // Dimensões ou canais inválidos.
+        assert!(raw_image(0, 2, 6, false, 8, 3, &[0; 12]).is_none());
+        assert!(raw_image(2, 2, 6, false, 16, 3, &[0; 12]).is_none());
+        assert!(raw_image(2, 2, 6, true, 8, 3, &[0; 12]).is_none());
+    }
+
+    #[test]
+    fn image_data_enchimento_de_linha() {
+        // 2x2 RGB com rowstride 8: cada linha tem 2 bytes de enchimento, menos a última.
+        let data = vec![1, 2, 3, 4, 5, 6, 0, 0, 7, 8, 9, 10, 11, 12];
+        let img = raw_image(2, 2, 8, false, 8, 3, &data).unwrap();
+        assert_eq!((img.width, img.height), (2, 2));
+        assert_eq!(
+            img.rgba,
+            vec![1, 2, 3, 255, 4, 5, 6, 255, 7, 8, 9, 255, 10, 11, 12, 255]
+        );
+        // Com o enchimento também na última linha, os bytes a mais são ignorados.
+        let mut padded = data.clone();
+        padded.extend([0, 0]);
+        assert_eq!(raw_image(2, 2, 8, false, 8, 3, &padded).unwrap().rgba, img.rgba);
+    }
+
+    #[test]
+    fn image_data_rgba_pelo_variant() {
+        // 2x1 RGBA, rowstride 8, com alfa.
+        let v = image_variant(2, 1, 8, true, 4, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        let img = parse_image_data(&v).unwrap();
+        assert_eq!(img.rgba, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+        // Canais sem alfa de verdade: 3 canais com `alpha = true` é recusado.
+        assert!(parse_image_data(&image_variant(2, 1, 6, true, 3, vec![0; 6])).is_none());
     }
 }

@@ -9,9 +9,10 @@ mod logind;
 mod runner;
 mod wayland;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use config::{Config, human};
+use config::{Config, check_programs, human};
 use wayland::Event;
 
 pub const PROGRAM: &str = "rime-idle";
@@ -57,6 +58,12 @@ fn main() -> ExitCode {
         }
     }
     let config = Config::from_conf(&startup.conf, &mut startup.diagnostics);
+    // Confere os programas dos comandos com o PATH deste processo (o do terminal, com
+    // --check-config; o da unidade do systemd, no serviço, e então o aviso vai para o journal).
+    let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/local/bin:/usr/bin:/bin".into());
+    let search_path: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    check_programs(&config, &search_path, home.as_deref(), &mut startup.diagnostics);
     if let Some(code) = startup.finish() {
         return code;
     }

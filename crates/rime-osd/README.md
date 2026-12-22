@@ -100,6 +100,12 @@ busctl --user call org.rimeshell.Osd /org/rimeshell/Osd org.rimeshell.Osd SetBri
 - **Escrita**: cada monitor tem o seu alvo (porcentagem). Apertos rápidos substituem o alvo
   pendente daquele monitor: só o último é escrito, com cerca de 50 ms entre os comandos, e um
   monitor cujo valor já é o alvo não é regravado. O OSD aparece na hora, sem esperar o monitor.
+- **Falha na escrita**: se o monitor não aceita o valor, a escrita é repetida até 3 vezes no
+  total, reabrindo `/dev/i2c-N` antes de cada nova tentativa (uma reabertura que falha conta como
+  tentativa perdida). Se todas falham, o monitor **continua** na lista e o próximo pedido tenta de
+  novo. O daemon recebe a falha e volta o valor mostrado ao que está no monitor, mas só se a saída
+  ainda estiver no alvo que falhou: um pedido mais novo não é desfeito. O aviso no log sai uma vez
+  por sequência de falhas de cada monitor; quando volta a funcionar, uma nova sequência avisa de novo.
 - **Diagnóstico**: `rime-osd --probe` mostra o que foi casado e o brilho de cada monitor,
   sem escrever nada. Use-o antes de colocar `outputs` com nomes na configuração.
 
@@ -112,6 +118,8 @@ Limitações:
 - Os monitores precisam estar ligados quando o daemon inicia: os que não respondem nesse
   momento não entram.
 - O usuário precisa poder abrir `/dev/i2c-N` (grupo `i2c`).
+- Uma falha de escrita só é tentada de novo no próximo pedido: o daemon não repete sozinho. Enquanto
+  isso, o OSD mostra o último valor que de fato ficou no monitor.
 
 ## Configuração
 
@@ -145,4 +153,6 @@ cargo run -p rime-osd -- --check-config
 
 Os testes cobrem os pacotes DDC (checksum, resposta, porcentagem e valor bruto), o casamento
 de EDIDs, a seleção de saídas, a escolha do alvo (foco, nome, todos), o passo por monitor e o valor mostrado, a decisão de mostrar o OSD do volume e as
-opções de linha de comando.
+opções de linha de comando. A escrita com falhas (repetição com reabertura, falha total, falha
+de uma saída sem afetar a outra, reabertura que falha, coalescência dos alvos e a reversão no
+daemon só quando o alvo ainda é o atual) roda com um barramento falso, sem `/dev/i2c-*`.

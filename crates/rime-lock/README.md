@@ -98,4 +98,4 @@ binds {
 }
 ```
 
-No `[before-sleep]` do rime-idle, use `rime-lock --daemonize`.
+No `[before-sleep]` do rime-idle, use `~/.cargo/bin/rime-lock --daemonize`: as unidades do systemd do usuário não têm `~/.cargo/bin` no PATH.

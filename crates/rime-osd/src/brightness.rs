@@ -9,15 +9,27 @@
 //! espera **alvos** por saída. Apertos rápidos se acumulam no canal: quando a thread acorda,
 //! junta os pedidos e fica só com o alvo mais novo de cada monitor, escrevendo com [`GAP`] entre
 //! os comandos. Monitor que não responde ao DDC/CI é avisado uma vez e deixado de lado.
+//!
+//! Uma escrita que falha é repetida até [`WRITE_TRIES`] vezes, reabrindo o barramento antes de
+//! cada nova tentativa. Se todas falham, o monitor **continua** na lista (o próximo pedido tenta
+//! de novo) e a thread avisa o daemon com [`Event::Failed`], para ele desfazer o valor mostrado.
+//! O aviso no log sai uma vez por sequência de falhas.
+//!
+//! O acesso ao hardware passa pelo trait [`Port`]: o real é [`Hardware`]; os testes usam um
+//! falso, sem `/dev/i2c-*` e sem esperar de verdade.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::sleep;
+use std::time::Duration;
 
 use iced::futures::channel::mpsc::UnboundedSender;
 
 use crate::config::Outputs;
-use crate::ddc::{self, Bus, DDC_ADDR, GAP, VCP_LUMINANCE};
+use crate::ddc::{self, Bus, Vcp, DDC_ADDR, GAP, VCP_LUMINANCE};
 use crate::monitors::Found;
+
+/// Tentativas de escrita por pedido. A primeira usa o barramento aberto; as demais o reabrem.
+pub const WRITE_TRIES: usize = 3;
 
 /// Brilho de uma saída, em porcentagem (0 a 100).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,14 +48,55 @@ pub enum Event {
     Target(Sender<Targets>),
     /// Brilho lido de cada monitor que respondeu; vazio = nenhum respondeu.
     Read(Vec<Level>),
+    /// A escrita de `target` na saída `output` falhou em todas as tentativas. `actual` é o último
+    /// valor que se sabe estar no monitor.
+    Failed { output: String, target: u32, actual: u32 },
+}
+
+/// Acesso ao hardware usado pela thread: abrir o barramento, ler e escrever o brilho, e esperar.
+/// O real é [`Hardware`]; os testes usam um falso.
+pub trait Port {
+    type Bus;
+    fn open(&mut self, number: u32) -> Result<Self::Bus, String>;
+    fn read(&mut self, bus: &mut Self::Bus) -> Result<Vcp, String>;
+    fn write(&mut self, bus: &mut Self::Bus, raw: u16) -> Result<(), String>;
+    fn wait(&mut self, time: Duration);
+}
+
+/// O hardware de verdade: `/dev/i2c-N` pelo DDC/CI de [`ddc`].
+pub struct Hardware;
+
+impl Port for Hardware {
+    type Bus = Bus;
+
+    fn open(&mut self, number: u32) -> Result<Bus, String> {
+        Bus::open(number, DDC_ADDR).map_err(|e| format!("não abriu o barramento: {e}"))
+    }
+
+    fn read(&mut self, bus: &mut Bus) -> Result<Vcp, String> {
+        bus.get_vcp(VCP_LUMINANCE)
+    }
+
+    fn write(&mut self, bus: &mut Bus, raw: u16) -> Result<(), String> {
+        bus.set_vcp(VCP_LUMINANCE, raw)
+    }
+
+    fn wait(&mut self, time: Duration) {
+        sleep(time)
+    }
 }
 
 /// Monitor que respondeu à leitura inicial. `last` é o último valor que ficou no monitor.
-struct Live {
+struct Live<B> {
     output: String,
-    bus: Bus,
+    /// Número do barramento (`/dev/i2c-N`), para reabrir.
+    number: u32,
+    /// Barramento aberto; `None` depois de uma reabertura que falhou (a próxima escrita reabre).
+    bus: Option<B>,
     max: u16,
     last: u32,
+    /// Uma sequência de falhas já foi para o log; não avisa de novo até voltar a funcionar.
+    failing: bool,
 }
 
 /// Inicia a thread para `monitors` (saídas já casadas com o barramento). Devolve sem esperar.
@@ -52,20 +105,20 @@ pub fn start(monitors: Vec<Found>, events: UnboundedSender<Event>) {
     if events.unbounded_send(Event::Target(tx)).is_err() {
         return;
     }
-    let spawned = std::thread::Builder::new().name("rime-osd-brilho".into()).spawn(move || run(monitors, rx, events));
+    let spawned = std::thread::Builder::new().name("rime-osd-brilho".into()).spawn(move || run(&mut Hardware, monitors, rx, events));
     if let Err(e) = spawned {
         eprintln!("rime-osd: não foi possível criar a thread do brilho: {e}");
     }
 }
 
-fn run(monitors: Vec<Found>, targets: Receiver<Targets>, events: UnboundedSender<Event>) {
-    let mut live: Vec<Live> = Vec::new();
+fn run<P: Port>(port: &mut P, monitors: Vec<Found>, targets: Receiver<Targets>, events: UnboundedSender<Event>) {
+    let mut live: Vec<Live<P::Bus>> = Vec::new();
     for found in monitors {
-        match read_one(&found) {
-            Ok((bus, percent, max)) => live.push(Live { output: found.output, bus, max, last: percent }),
+        match open_and_read(port, &found) {
+            Ok(m) => live.push(m),
             Err(e) => eprintln!("rime-osd: {} (i2c-{}) não respondeu ao DDC/CI: {e}; ignorado", found.output, found.bus),
         }
-        sleep(GAP);
+        port.wait(GAP);
     }
     let levels = live.iter().map(|m| Level { output: m.output.clone(), percent: m.last }).collect();
     if events.unbounded_send(Event::Read(levels)).is_err() {
@@ -82,34 +135,71 @@ fn run(monitors: Vec<Found>, targets: Receiver<Targets>, events: UnboundedSender
                 }
             }
         }
-        live.retain_mut(|m| {
-            let Some(&(_, target)) = pending.iter().find(|(o, _)| *o == m.output) else { return true };
-            if target == m.last {
-                return true;
-            }
-            let raw = ddc::raw_for_percent(target, m.max);
-            let ok = match m.bus.set_vcp(VCP_LUMINANCE, raw) {
-                Ok(()) => {
-                    m.last = target;
-                    true
-                }
-                Err(e) => {
-                    eprintln!("rime-osd: {} não aceitou o brilho ({e}); ignorado", m.output);
-                    false
-                }
-            };
-            sleep(GAP);
-            ok
-        });
+        write_pending(port, &mut live, &pending, &events);
     }
 }
 
-/// Abre o barramento e lê o brilho. Devolve o barramento aberto, a porcentagem e o máximo.
-fn read_one(found: &Found) -> Result<(Bus, u32, u16), String> {
-    let mut bus = Bus::open(found.bus, DDC_ADDR).map_err(|e| format!("não abriu o barramento: {e}"))?;
-    let vcp = bus.get_vcp(VCP_LUMINANCE)?;
+/// Abre o barramento e lê o brilho de um monitor que pode responder.
+fn open_and_read<P: Port>(port: &mut P, found: &Found) -> Result<Live<P::Bus>, String> {
+    let mut bus = port.open(found.bus)?;
+    let vcp = port.read(&mut bus)?;
     let percent = ddc::percent_of(vcp).ok_or("máximo do brilho é zero")?;
-    Ok((bus, percent, vcp.max))
+    Ok(Live { output: found.output.clone(), number: found.bus, bus: Some(bus), max: vcp.max, last: percent, failing: false })
+}
+
+/// Escreve os alvos pendentes, só nos monitores cujo alvo é diferente do último valor. Uma falha
+/// total mantém o monitor na lista e manda [`Event::Failed`] ao daemon.
+fn write_pending<P: Port>(port: &mut P, live: &mut [Live<P::Bus>], pending: &Targets, events: &UnboundedSender<Event>) {
+    for m in live.iter_mut() {
+        let Some(&(_, target)) = pending.iter().find(|(o, _)| *o == m.output) else { continue };
+        if target == m.last {
+            continue;
+        }
+        let raw = ddc::raw_for_percent(target, m.max);
+        match write_with_retries(port, m, raw) {
+            Ok(()) => {
+                m.last = target;
+                m.failing = false;
+            }
+            Err(e) => {
+                if !m.failing {
+                    eprintln!("rime-osd: {} não aceitou o brilho ({e}); tentando de novo no próximo pedido", m.output);
+                    m.failing = true;
+                }
+                let _ = events.unbounded_send(Event::Failed { output: m.output.clone(), target, actual: m.last });
+            }
+        }
+        port.wait(GAP);
+    }
+}
+
+/// Escreve `raw` no monitor, até [`WRITE_TRIES`] vezes. A primeira tentativa usa o barramento
+/// aberto; as seguintes fecham o descritor antigo e reabrem (uma reabertura que falha conta como
+/// tentativa perdida). Devolve o erro da última tentativa.
+fn write_with_retries<P: Port>(port: &mut P, m: &mut Live<P::Bus>, raw: u16) -> Result<(), String> {
+    let mut last = String::from("nenhuma tentativa");
+    for attempt in 0..WRITE_TRIES {
+        if attempt > 0 {
+            port.wait(GAP);
+            m.bus = None;
+        }
+        if m.bus.is_none() {
+            match port.open(m.number) {
+                Ok(bus) => m.bus = Some(bus),
+                Err(e) => {
+                    last = e;
+                    continue;
+                }
+            }
+        }
+        if let Some(bus) = m.bus.as_mut() {
+            match port.write(bus, raw) {
+                Ok(()) => return Ok(()),
+                Err(e) => last = e,
+            }
+        }
+    }
+    Err(last)
 }
 
 /// Quais dos monitores casados recebem o brilho, conforme `[brightness] outputs`. Devolve os
@@ -226,6 +316,14 @@ pub fn set_levels(levels: &[Level], outputs: &[String], percent: u32) -> Vec<Lev
         .collect()
 }
 
+/// Decisão do daemon ao receber [`Event::Failed`]: se a saída ainda está no alvo que falhou, volta
+/// o nível para `actual` e devolve os novos níveis. Se já há um pedido mais novo para a saída
+/// (o nível não é mais `target`), `None`: esse pedido não pode ser desfeito.
+pub fn revert(levels: &[Level], output: &str, target: u32, actual: u32) -> Option<Vec<Level>> {
+    let current = levels.iter().find(|l| l.output == output)?;
+    (current.percent == target).then(|| set_levels(levels, &[output.to_string()], actual))
+}
+
 /// Alvos para o trabalhador: uma entrada por saída.
 pub fn targets(levels: &[Level]) -> Targets {
     levels.iter().map(|l| (l.output.clone(), l.percent)).collect()
@@ -321,5 +419,259 @@ mod tests {
     #[test]
     fn targets_keep_one_entry_per_output() {
         assert_eq!(targets(&pair()), vec![("DP-1".to_string(), 100), ("DP-2".to_string(), 50)]);
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use std::collections::{HashMap, VecDeque};
+    use std::time::Duration;
+
+    use iced::futures::channel::mpsc::{unbounded, UnboundedReceiver};
+
+    use super::*;
+
+    /// Barramento falso: (número, identificador da abertura). A abertura feita no início tem
+    /// identificador 0; cada reabertura usa o contador de aberturas, então a tentativa mostra
+    /// qual descritor foi usado.
+    type FakeBus = (u32, u32);
+
+    /// Hardware falso: cada chamada consome o próximo resultado do roteiro; sem roteiro, dá certo.
+    #[derive(Default)]
+    struct FakePort {
+        /// Quantas vezes `open` foi chamado (sucesso ou não).
+        opens: u32,
+        open_script: VecDeque<bool>,
+        write_script: HashMap<u32, VecDeque<bool>>,
+        /// Cada tentativa de escrita: (barramento usado, valor bruto).
+        attempts: Vec<(FakeBus, u16)>,
+        /// Escritas que deram certo: (número do barramento, valor bruto).
+        writes: Vec<(u32, u16)>,
+        waits: Vec<Duration>,
+    }
+
+    impl FakePort {
+        fn fail_writes(&mut self, bus: u32, times: usize) {
+            self.write_script.entry(bus).or_default().extend(std::iter::repeat_n(false, times));
+        }
+
+        fn fail_opens(&mut self, results: &[bool]) {
+            self.open_script.extend(results.iter().copied());
+        }
+    }
+
+    impl Port for FakePort {
+        type Bus = FakeBus;
+
+        fn open(&mut self, number: u32) -> Result<FakeBus, String> {
+            self.opens += 1;
+            if self.open_script.pop_front().unwrap_or(true) {
+                Ok((number, self.opens))
+            } else {
+                Err("falso".into())
+            }
+        }
+
+        fn read(&mut self, _bus: &mut FakeBus) -> Result<Vcp, String> {
+            Ok(Vcp { current: 50, max: 100 })
+        }
+
+        fn write(&mut self, bus: &mut FakeBus, raw: u16) -> Result<(), String> {
+            self.attempts.push((*bus, raw));
+            if self.write_script.get_mut(&bus.0).and_then(|q| q.pop_front()).unwrap_or(true) {
+                self.writes.push((bus.0, raw));
+                Ok(())
+            } else {
+                Err("falso".into())
+            }
+        }
+
+        fn wait(&mut self, time: Duration) {
+            self.waits.push(time);
+        }
+    }
+
+    fn live(output: &str, number: u32, last: u32) -> Live<FakeBus> {
+        Live { output: output.into(), number, bus: Some((number, 0)), max: 100, last, failing: false }
+    }
+
+    fn pending(list: &[(&str, u32)]) -> Targets {
+        list.iter().map(|(o, p)| (o.to_string(), *p)).collect()
+    }
+
+    fn drain(rx: &mut UnboundedReceiver<Event>) -> Vec<Event> {
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            out.push(e);
+        }
+        out
+    }
+
+    fn failed(events: &[Event]) -> Vec<(String, u32, u32)> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Failed { output, target, actual } => Some((output.clone(), *target, *actual)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn transient_failure_recovers_on_the_retry_with_a_reopened_bus() {
+        let mut port = FakePort::default();
+        port.fail_writes(1, 1);
+        let mut m = vec![live("DP-1", 1, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 40)]), &tx);
+
+        // Primeira tentativa com o descritor antigo; a segunda reabre (identificador 1).
+        assert_eq!(port.attempts, vec![((1, 0), 40), ((1, 1), 40)]);
+        assert_eq!(port.writes, vec![(1, 40)]);
+        assert_eq!(port.opens, 1);
+        assert_eq!(m[0].last, 40);
+        assert!(!m[0].failing);
+        assert!(failed(&drain(&mut rx)).is_empty());
+        assert_eq!(port.waits, vec![GAP, GAP], "espera entre a tentativa e a reabertura, e depois do monitor");
+    }
+
+    #[test]
+    fn total_failure_keeps_the_monitor_and_reports_the_values() {
+        let mut port = FakePort::default();
+        port.fail_writes(1, 3);
+        let mut m = vec![live("DP-1", 1, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 40)]), &tx);
+
+        assert_eq!(port.attempts.len(), WRITE_TRIES);
+        assert_eq!(port.opens, 2, "as tentativas 2 e 3 reabrem o barramento");
+        assert_eq!(m.len(), 1, "o monitor continua na lista");
+        assert_eq!(m[0].last, 50, "o último valor que ficou no monitor não muda");
+        assert!(m[0].failing);
+        assert_eq!(failed(&drain(&mut rx)), vec![("DP-1".to_string(), 40, 50)]);
+
+        // O pedido seguinte volta a escrever (e a sequência de falhas acabou).
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 45)]), &tx);
+        assert_eq!(port.writes, vec![(1, 45)]);
+        assert_eq!(m[0].last, 45);
+        assert!(!m[0].failing);
+        assert!(failed(&drain(&mut rx)).is_empty());
+    }
+
+    #[test]
+    fn repeated_failures_keep_the_failing_flag_for_the_log() {
+        let mut port = FakePort::default();
+        port.fail_writes(1, 6);
+        let mut m = vec![live("DP-1", 1, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 40)]), &tx);
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 30)]), &tx);
+        // Cada pedido manda o seu Failed; o aviso no log é controlado pelo `failing` (já ligado).
+        assert_eq!(failed(&drain(&mut rx)), vec![("DP-1".to_string(), 40, 50), ("DP-1".to_string(), 30, 50)]);
+        assert!(m[0].failing);
+    }
+
+    #[test]
+    fn failure_of_one_monitor_does_not_touch_the_other() {
+        let mut port = FakePort::default();
+        port.fail_writes(1, 3);
+        let mut m = vec![live("DP-1", 1, 50), live("DP-2", 2, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 40), ("DP-2", 30)]), &tx);
+
+        assert_eq!(port.writes, vec![(2, 30)]);
+        assert_eq!(m[0].last, 50);
+        assert_eq!(m[1].last, 30);
+        assert!(!m[1].failing);
+        assert_eq!(failed(&drain(&mut rx)), vec![("DP-1".to_string(), 40, 50)]);
+    }
+
+    #[test]
+    fn a_reopen_that_fails_counts_as_an_attempt() {
+        let mut port = FakePort::default();
+        port.fail_writes(1, 1);
+        port.fail_opens(&[false, true]);
+        let mut m = vec![live("DP-1", 1, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 40)]), &tx);
+
+        // Tentativa 1 falha na escrita; tentativa 2 não reabre; tentativa 3 reabre e escreve.
+        assert_eq!(port.attempts, vec![((1, 0), 40), ((1, 2), 40)]);
+        assert_eq!(m[0].last, 40);
+        assert!(failed(&drain(&mut rx)).is_empty());
+    }
+
+    #[test]
+    fn when_every_reopen_fails_the_next_request_opens_again() {
+        let mut port = FakePort::default();
+        port.fail_writes(1, 1);
+        port.fail_opens(&[false, false]);
+        let mut m = vec![live("DP-1", 1, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 40)]), &tx);
+
+        assert_eq!(port.attempts, vec![((1, 0), 40)], "sem barramento não há escrita");
+        assert!(m[0].bus.is_none());
+        assert_eq!(failed(&drain(&mut rx)), vec![("DP-1".to_string(), 40, 50)]);
+
+        // O próximo pedido abre o barramento de novo (a abertura agora funciona).
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 45)]), &tx);
+        assert_eq!(port.attempts.last(), Some(&((1, 3), 45)));
+        assert_eq!(m[0].last, 45);
+        assert!(m[0].bus.is_some());
+    }
+
+    #[test]
+    fn same_target_is_not_written() {
+        let mut port = FakePort::default();
+        let mut m = vec![live("DP-1", 1, 50)];
+        let (tx, mut rx) = unbounded();
+        write_pending(&mut port, &mut m, &pending(&[("DP-1", 50)]), &tx);
+        assert!(port.attempts.is_empty());
+        assert!(port.waits.is_empty());
+        assert!(drain(&mut rx).is_empty());
+    }
+
+    #[test]
+    fn monitor_that_does_not_answer_at_start_is_left_out() {
+        let mut port = FakePort::default();
+        port.fail_opens(&[false]);
+        let (target_tx, target_rx) = mpsc::channel::<Targets>();
+        drop(target_tx);
+        let (tx, mut rx) = unbounded();
+        let monitors = vec![Found { output: "DP-1".into(), bus: 1 }, Found { output: "DP-2".into(), bus: 2 }];
+        run(&mut port, monitors, target_rx, tx);
+        match drain(&mut rx).first() {
+            Some(Event::Read(levels)) => assert_eq!(levels, &vec![Level { output: "DP-2".into(), percent: 50 }]),
+            other => panic!("esperava Read, veio {other:?}"),
+        }
+    }
+
+    #[test]
+    fn queued_requests_keep_only_the_newest_target_per_monitor() {
+        let mut port = FakePort::default();
+        let (target_tx, target_rx) = mpsc::channel::<Targets>();
+        target_tx.send(pending(&[("DP-1", 20)])).unwrap();
+        target_tx.send(pending(&[("DP-1", 30), ("DP-2", 60)])).unwrap();
+        target_tx.send(pending(&[("DP-1", 40)])).unwrap();
+        drop(target_tx);
+        let (tx, _rx) = unbounded();
+        let monitors = vec![Found { output: "DP-1".into(), bus: 1 }, Found { output: "DP-2".into(), bus: 2 }];
+        run(&mut port, monitors, target_rx, tx);
+        assert_eq!(port.writes, vec![(1, 40), (2, 60)]);
+    }
+
+    #[test]
+    fn revert_only_when_the_failed_target_is_still_current() {
+        let levels = vec![Level { output: "DP-1".into(), percent: 40 }, Level { output: "DP-2".into(), percent: 60 }];
+        // O alvo que falhou ainda é o atual: volta para o valor que está no monitor.
+        assert_eq!(
+            revert(&levels, "DP-1", 40, 50),
+            Some(vec![Level { output: "DP-1".into(), percent: 50 }, Level { output: "DP-2".into(), percent: 60 }])
+        );
+        // Já há um pedido mais novo (40 não é mais o atual): não desfaz.
+        assert_eq!(revert(&levels, "DP-1", 30, 50), None);
+        // Saída que não existe: nada a fazer.
+        assert_eq!(revert(&levels, "HDMI-A-1", 40, 50), None);
     }
 }
