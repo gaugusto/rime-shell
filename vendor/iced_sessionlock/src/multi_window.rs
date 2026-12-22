@@ -917,6 +917,18 @@ pub(crate) fn run_action<P, C, E: Executor>(
                         window.state.viewport().scale_factor(),
                     ));
                 }
+                // rime-shell: o iced_wgpu pede `RedrawAll` quando termina de enviar uma imagem
+                // grande à GPU, e `RelayoutAll` quando termina de carregar um arquivo. Sem tratar
+                // aqui, a imagem só aparecia com o próximo evento (o rime-bg tinha um timer de 2 s
+                // para mascarar isso). Não há laço: só pede o redesenho, e a próxima imagem
+                // pronta é que gera outro pedido. Sem superfícies, o laço é vazio.
+                WindowAction::RedrawAll => {
+                    ev.request_refresh_all(RefreshRequest::NextFrame);
+                }
+                WindowAction::RelayoutAll => {
+                    rebuild_user_interfaces(user_interfaces, window_manager);
+                    ev.request_refresh_all(RefreshRequest::NextFrame);
+                }
                 _ => {}
             }
         }
@@ -951,18 +963,29 @@ pub(crate) fn run_action<P, C, E: Executor>(
             }
         }
         Action::Reload => {
-            for (iced_id, window) in window_manager.iter_mut() {
-                if let Some(cache) = user_interfaces.remove(&iced_id) {
-                    user_interfaces.build(
-                        iced_id,
-                        cache,
-                        &mut window.renderer,
-                        window.state.viewport().logical_size(),
-                    );
-                }
-            }
+            rebuild_user_interfaces(user_interfaces, window_manager);
             ev.request_refresh_all(RefreshRequest::NextFrame);
         }
         _ => {}
+    }
+}
+
+/// Refaz a interface de cada janela a partir do cache (o layout), sem perder o estado dos
+/// widgets. É o que `Action::Reload` faz e o que `RelayoutAll` pede.
+fn rebuild_user_interfaces<P, C>(user_interfaces: &mut UserInterfaces<P>, window_manager: &mut WindowManager<P, C>)
+where
+    P: Program + 'static,
+    C: Compositor<Renderer = P::Renderer> + 'static,
+    P::Theme: DefaultStyle,
+{
+    for (iced_id, window) in window_manager.iter_mut() {
+        if let Some(cache) = user_interfaces.remove(&iced_id) {
+            user_interfaces.build(
+                iced_id,
+                cache,
+                &mut window.renderer,
+                window.state.viewport().logical_size(),
+            );
+        }
     }
 }

@@ -21,6 +21,20 @@ Nas cópias do iced_layershell e do iced_sessionlock também foi removido um imp
 usado (`StreamExt`). O cargo mostra os avisos de dependências locais, e esse aparecia
 em toda compilação.
 
+Redesenho e relayout pedidos pelo iced (`run_action`, ramo `Action::Window`):
+
+- Sintoma: uma imagem grande (acima de 2 MB) não aparecia no rime-bg até o próximo evento
+  qualquer (por exemplo, o timer de 2 s que o rime-bg tinha, hoje removido).
+- Causa: o `iced_wgpu` envia imagens grandes à GPU numa thread e, ao terminar, chama
+  `request_redraw` (e `invalidate_layout` ao terminar de carregar um arquivo). O proxy
+  transforma isso em `WindowAction::RedrawAll` / `RelayoutAll`, e o `run_action` deixava
+  esses dois cair no `_ => {}`.
+- Correção: `RedrawAll` pede o quadro seguinte de todas as janelas
+  (`request_refresh_all(NextFrame)`); `RelayoutAll` reconstrói as interfaces, como o
+  `Action::Reload` já fazia (agora ambos usam `rebuild_user_interfaces`), e pede o quadro.
+  Não há laço: o redesenho não gera pedido novo, e só uma imagem que termina de carregar
+  pede outro. Sem superfícies, os dois são no-op.
+
 ## iced_sessionlock 0.19.1 (com a mesma correção)
 
 Cópia do [iced_sessionlock](https://crates.io/crates/iced_sessionlock) 0.19.1, usada pelo
@@ -32,6 +46,12 @@ Sem isso, nos monitores de verdade a tela de bloqueio ficava congelada no primei
 as teclas chegavam e a interface era reconstruída, mas nada novo era apresentado (nem as
 bolinhas da senha, nem o relógio). No niri aninhado (janela) o defeito não aparece.
 Com `RIME_LOCK_DEBUG=1`, cada ocorrência é anotada na saída de erro.
+
+Redesenho e relayout pedidos pelo iced (`run_action`, ramo `Action::Window`): a mesma
+correção de `RedrawAll` / `RelayoutAll` do iced_layershell (rebuild_user_interfaces, pedido
+do quadro seguinte). Sintoma e causa iguais: uma imagem grande (ou um arquivo carregado)
+só aparecia no próximo evento. O rime-lock também mostra imagens (o fundo
+desfocado), então a regra vale para ele.
 
 Remover esta cópia quando uma versão nova do iced_sessionlock trouxer a correção.
 

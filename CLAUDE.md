@@ -199,6 +199,9 @@ waycrate/exwlshelleventloop (MIT, aviso em `vendor/LICENSE-exwlshelleventloop`):
   o monitor ativo, porque o niri avisa o monitor antes de o nome chegar ao cliente.
 
 Mudanças em `vendor/` devem ser mínimas e descritas em [`vendor/README.md`](vendor/README.md).
+As cópias do iced_layershell e do iced_sessionlock também tratam `RedrawAll` e `RelayoutAll`
+(pedidos pelo iced_wgpu ao terminar uma imagem grande): sem isso, a imagem só aparecia no
+próximo evento.
 Remover cada cópia quando a versão oficial trouxer a correção.
 
 ## Testes manuais e cuidados
