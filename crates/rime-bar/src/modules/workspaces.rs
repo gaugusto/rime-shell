@@ -245,7 +245,13 @@ impl Workspaces {
                     }),
             );
         }
-        let area = mouse_area(buttons).interaction(mouse::Interaction::Pointer);
+        buttons.into()
+    }
+
+    /// Rolagem sobre o módulo inteiro (com `scroll`), por cima da aparência comum. Cada botão
+    /// continua tratando o próprio clique; a área entre eles também rola.
+    pub fn actions<'a>(&self, ctx: &Context<'a>, element: Element<'a, Message>) -> Element<'a, Message> {
+        let area = mouse_area(element).interaction(mouse::Interaction::Pointer);
         if self.scroll {
             let output = ctx.output.to_string();
             area.on_scroll(move |delta| {

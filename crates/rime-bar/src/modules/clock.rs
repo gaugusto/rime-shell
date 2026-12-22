@@ -131,18 +131,23 @@ impl Clock {
     }
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
-        let label = text(&self.text).size(self.common.font_size).font(ctx.font).color(ctx.foreground);
-        let mut area = mouse_area(label);
+        text(&self.text).size(self.common.font_size).font(ctx.font).color(ctx.foreground).into()
+    }
+
+    /// Cliques do relógio (esquerdo: `left-click`; direito: formato alternativo), por cima da
+    /// aparência comum. Sem nenhum dos dois, o elemento segue como está.
+    pub fn actions<'a>(&self, ctx: &Context<'a>, element: Element<'a, Message>) -> Element<'a, Message> {
+        if self.left_click.is_none() && self.format_alt.is_none() {
+            return element;
+        }
+        let mut area = mouse_area(element);
         if self.left_click.is_some() {
             area = area.on_press(Message::Launch { output: ctx.output.to_string() });
         }
         if self.format_alt.is_some() {
             area = area.on_right_press(Message::Toggle);
         }
-        if self.left_click.is_some() || self.format_alt.is_some() {
-            area = area.interaction(mouse::Interaction::Pointer);
-        }
-        area.into()
+        area.interaction(mouse::Interaction::Pointer).into()
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

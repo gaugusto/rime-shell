@@ -60,8 +60,11 @@ descontado do padding horizontal: com `spacing = 16` e `hover-padding = 2 8`, o 
 conteúdos continua 16 px e os fundos ficam encostados. Se `spacing` for menor que o padding
 horizontal, o espaço entre os conteúdos passa a ser o próprio padding dos dois lados.
 
-O destaque não captura cliques: os botões e áreas de cada módulo (rolar o áudio, clicar no
-relógio, etc.) continuam funcionando.
+O clique vale em toda a área destacada, inclusive no padding do destaque (`hover-padding`), e
+também com o destaque desligado (`hover-background` vazio): a área do clique é a do módulo com o
+padding dele. A rolagem do áudio e a do workspaces também valem na área inteira do módulo. Os
+botões do workspaces continuam tratando o próprio clique. O destaque não captura cliques: ele
+fica por baixo (o ponteiro só entra e sai dele).
 
 Como o calendário e a central são únicos na sessão, o sublinhado do relógio aparece em todas
 as barras enquanto o calendário está aberto, e não só na do monitor clicado (o nome D-Bus não
@@ -275,8 +278,11 @@ a barra sai igual à de antes (pixel a pixel). As chaves estão comentadas no `.
 ## Como criar um módulo
 
 1. `src/modules/NOME.rs` com o estado, `Message`, `KEYS` (chaves próprias do `.conf`),
-   `from_conf`, `update`, `view` e, se precisar, `subscription`. O módulo só desenha o próprio
-   conteúdo: fundo, espaçamento e fonte comuns são aplicados pela barra.
+   `from_conf`, `update`, `view` e, se precisar, `subscription`. O `view` desenha só o conteúdo:
+   fundo, espaçamento e fonte comuns são aplicados pela barra. Cliques e rolagem ficam numa
+   função `actions(&self, element)` (ou `actions(&self, ctx, element)`, se precisar do monitor),
+   que recebe o elemento já com a aparência comum e o envolve com o `mouse_area`. Assim a área
+   do clique é a área destacada.
 2. Em `src/modules/mod.rs`: uma variante em `Module` e `ModuleMessage`, uma linha em `TYPES`
    e um braço em cada `match`.
 3. Uma seção `[module.NOME]` com as opções padrão em `rime-bar.conf`.

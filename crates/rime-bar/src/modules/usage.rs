@@ -130,15 +130,14 @@ impl Look {
     }
 
     /// Ícone à esquerda e texto à direita (ou o contrário, com `icon-position`). `label` já vem
-    /// com os marcadores preenchidos.
-    pub fn view<'a, M: Clone + 'a>(
+    /// com os marcadores preenchidos. Só o conteúdo: o clique é de [`Look::click`].
+    pub fn content<'a, M: 'a>(
         &self,
         icon: &svg::Handle,
         label: &str,
         color: Color,
         common: &Common,
         font: Font,
-        launch: M,
     ) -> Element<'a, M> {
         let icon_color = self.icon_color.unwrap_or(color);
         let symbol = self.show_icon.then(|| {
@@ -160,7 +159,13 @@ impl Look {
         for part in parts {
             content = content.push(part);
         }
-        let area = mouse_area(content).interaction(mouse::Interaction::Pointer);
+        content.into()
+    }
+
+    /// Clique esquerdo (`launch`, só com `left-click`) e cursor de mãozinha, por cima da
+    /// aparência comum.
+    pub fn click<'a, M: Clone + 'a>(&self, element: Element<'a, M>, launch: M) -> Element<'a, M> {
+        let area = mouse_area(element).interaction(mouse::Interaction::Pointer);
         if self.left_click.is_some() { area.on_press(launch).into() } else { area.into() }
     }
 

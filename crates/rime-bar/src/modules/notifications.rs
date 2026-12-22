@@ -186,15 +186,21 @@ impl Notifications {
         for part in parts {
             content = content.push(part);
         }
-        let area = mouse_area(container(content).padding([0, 2]));
+        container(content).padding([0, 2]).into()
+    }
+
+    /// Cliques da central (esquerdo: abre/fecha; direito: limpa; meio: "não perturbe"), por cima
+    /// da aparência comum. Sem o rime-notify (sem status), não há ações.
+    pub fn actions<'a>(&self, element: Element<'a, Message>) -> Element<'a, Message> {
         if self.status.is_some() {
-            area.on_press(Message::Toggle)
+            mouse_area(element)
+                .on_press(Message::Toggle)
                 .on_right_press(Message::Clear)
                 .on_middle_press(Message::ToggleDnd)
                 .interaction(mouse::Interaction::Pointer)
                 .into()
         } else {
-            area.into()
+            element
         }
     }
 

@@ -67,7 +67,12 @@ impl Cpu {
         let percent = self.usage.map_or_else(|| "--".to_string(), |u| u.to_string());
         let label = usage::fill(&self.look.format, &[("usage", percent)]);
         let color = self.look.color_for(ctx.foreground, self.usage);
-        self.look.view(&self.icon, &label, color, &self.common, ctx.font, Message::Launch)
+        self.look.content(&self.icon, &label, color, &self.common, ctx.font)
+    }
+
+    /// Clique esquerdo roda `left-click` (com o cursor de mãozinha), por cima da aparência comum.
+    pub fn actions<'a>(&self, element: Element<'a, Message>) -> Element<'a, Message> {
+        self.look.click(element, Message::Launch)
     }
 
     pub fn subscription(&self) -> Subscription<Message> {

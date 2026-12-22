@@ -2,7 +2,8 @@
 //!
 //! Para criar um módulo novo:
 //! 1. um arquivo `modules/NOME.rs` com o estado, `Message`, `KEYS` (chaves próprias do
-//!    `.conf`), `from_conf`, `update`, `view` e, se precisar, `subscription`;
+//!    `.conf`), `from_conf`, `update`, `view` (só o conteúdo), `actions` (cliques e rolagem,
+//!    por cima da aparência comum) e, se precisar, `subscription`;
 //! 2. uma variante em [`Module`] e em [`ModuleMessage`], e uma linha em [`TYPES`] e em
 //!    cada `match` deste arquivo;
 //! 3. uma seção `[module.NOME]` com as opções padrão em `rime-bar.conf`.
@@ -238,6 +239,19 @@ impl Common {
     }
 }
 
+/// Aparência comum do módulo (com o destaque, se `hovered`) e, por fora dela, as ações do módulo
+/// (`actions`: clique e rolagem). Como as ações ficam por cima do que tem o padding, o clique vale
+/// em toda a área destacada, não só no conteúdo.
+fn framed<'a, M: 'a>(
+    common: &Common,
+    ctx: &Context<'a>,
+    hovered: bool,
+    content: Element<'a, M>,
+    actions: impl FnOnce(Element<'a, M>) -> Element<'a, M>,
+) -> Element<'a, M> {
+    actions(common.wrap(content, ctx.hover, hovered, ctx.fill))
+}
+
 /// Dá ao conteúdo uma largura mínima: o `Stack` cresce até `min` (um espaço invisível) e nunca
 /// fica menor que o conteúdo. Com `min` zero, devolve o conteúdo como está.
 pub enum Module {
@@ -302,11 +316,15 @@ impl Module {
     /// Desenha o módulo. `hovered` é o ponteiro sobre ele nesta barra (só vale se
     /// [`Module::hover_highlight`] for verdadeiro). A fonte do módulo (`font`, `font-weight`)
     /// vale para o texto dele.
+    ///
+    /// O conteúdo do módulo recebe a aparência comum (fundo, padding, destaque) e as ações de
+    /// clique e rolagem entram por fora dela. Assim, a área que responde ao clique é a mesma
+    /// área destacada, inclusive o padding do destaque.
     pub fn view<'a>(&'a self, ctx: &Context<'a>, hovered: bool) -> Element<'a, ModuleMessage> {
         let common = *self.common();
-        let highlighted = ctx.hover.is_some() && hovered && self.hover_highlight();
+        let highlight = hovered && self.hover_highlight();
         let foreground = match common.hover_foreground {
-            Some(color) if highlighted => color,
+            Some(color) if ctx.hover.is_some() && highlight => color,
             _ => common.foreground,
         };
         let local = Context {
@@ -317,17 +335,20 @@ impl Module {
             fill: ctx.fill,
             foreground,
         };
-        let content: Element<'a, ModuleMessage> = match self {
-            Module::Audio(m) => Element::from(m.view(&local)).map(ModuleMessage::Audio),
-            Module::Clock(m) => Element::from(m.view(&local)).map(ModuleMessage::Clock),
-            Module::Cpu(m) => Element::from(m.view(&local)).map(ModuleMessage::Cpu),
-            Module::Memory(m) => Element::from(m.view(&local)).map(ModuleMessage::Memory),
-            Module::Notifications(m) => Element::from(m.view(&local)).map(ModuleMessage::Notifications),
-            Module::Profile(m) => Element::from(m.view(&local)).map(ModuleMessage::Profile),
-            Module::Theme(m) => Element::from(m.view(&local)).map(ModuleMessage::Theme),
-            Module::Workspaces(m) => Element::from(m.view(&local)).map(ModuleMessage::Workspaces),
-        };
-        common.wrap(content, ctx.hover, hovered && self.hover_highlight(), ctx.fill)
+        match self {
+            Module::Audio(m) => framed(&common, ctx, highlight, m.view(&local), |e| m.actions(e)).map(ModuleMessage::Audio),
+            Module::Clock(m) => framed(&common, ctx, highlight, m.view(&local), |e| m.actions(&local, e)).map(ModuleMessage::Clock),
+            Module::Cpu(m) => framed(&common, ctx, highlight, m.view(&local), |e| m.actions(e)).map(ModuleMessage::Cpu),
+            Module::Memory(m) => framed(&common, ctx, highlight, m.view(&local), |e| m.actions(e)).map(ModuleMessage::Memory),
+            Module::Notifications(m) => {
+                framed(&common, ctx, highlight, m.view(&local), |e| m.actions(e)).map(ModuleMessage::Notifications)
+            }
+            Module::Profile(m) => framed(&common, ctx, highlight, m.view(&local), |e| m.actions(&local, e)).map(ModuleMessage::Profile),
+            Module::Theme(m) => framed(&common, ctx, highlight, m.view(&local), |e| m.actions(&local, e)).map(ModuleMessage::Theme),
+            Module::Workspaces(m) => {
+                framed(&common, ctx, highlight, m.view(&local), |e| m.actions(&local, e)).map(ModuleMessage::Workspaces)
+            }
+        }
     }
 
     /// A aparência comum do módulo (fundo, padding, cores).
@@ -419,4 +440,162 @@ impl Module {
 /// Chaves próprias de um tipo de módulo.
 pub fn keys_of(kind: &str) -> Option<&'static [&'static str]> {
     TYPES.iter().find(|(name, _)| *name == kind).map(|(_, keys)| *keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use iced::advanced::layout::Limits;
+    use iced::advanced::widget::Tree;
+    use iced::{mouse, Font, Pixels, Point, Size};
+    use iced_runtime::core::clipboard::Null;
+    use iced_runtime::user_interface::{Cache, UserInterface};
+    use rime_core::colors::DEFAULT_COLORS;
+    use rime_core::{Conf, Diagnostics, Palette};
+
+    use super::*;
+    use crate::config::Config;
+    use crate::niri;
+
+    /// Monitor usado nos testes: aparece nas mensagens que levam o monitor.
+    const SALA: &str = "DP-1";
+
+    /// Configuração padrão com o `.conf` dado por cima (sem arquivo do usuário, sem D-Bus).
+    fn config(user: &str) -> Config {
+        let mut d = Diagnostics::new("teste");
+        let palette = Palette::from_conf(&Conf::parse(DEFAULT_COLORS, "colors", &mut d), &mut d);
+        let mut conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        conf.merge(Conf::parse(user, "user", &mut d));
+        Config::from_conf(&conf, &palette, &mut d)
+    }
+
+    fn renderer() -> iced::Renderer {
+        iced_renderer::fallback::Renderer::Secondary(iced_tiny_skia::Renderer::new(Font::DEFAULT, Pixels(16.0)))
+    }
+
+    /// Desenha o módulo `name` como a barra faz (com o destaque, se `hovered`), e manda um clique
+    /// com `button` no ponto que `at` escolhe a partir do tamanho que o layout deu ao módulo.
+    /// Devolve esse tamanho e as mensagens que o clique gerou.
+    fn clique(
+        config: &Config,
+        name: &str,
+        hovered: bool,
+        at: impl Fn(Size) -> Point,
+        button: mouse::Button,
+    ) -> (Size, Vec<ModuleMessage>) {
+        let index = config.index_of(name).expect("módulo na configuração");
+        let module = &config.modules[index];
+        let niri = niri::State::default();
+        let ctx = Context {
+            output: SALA,
+            niri: &niri,
+            font: config.bar.font,
+            hover: config.bar.hover,
+            fill: false,
+            foreground: config.bar.foreground,
+        };
+        let mut renderer = renderer();
+        // O tamanho vem do layout de uma primeira árvore; a segunda é a que recebe o clique.
+        let mut probe = module.view(&ctx, hovered);
+        let mut tree = Tree::new(&probe);
+        let limits = Limits::new(Size::ZERO, Size::new(1000.0, 200.0));
+        let size = probe.as_widget_mut().layout(&mut tree, &renderer, &limits).size();
+        let point = at(size);
+        let mut ui = UserInterface::build(module.view(&ctx, hovered), size, Cache::default(), &mut renderer);
+        let events = [
+            iced::Event::Mouse(mouse::Event::CursorMoved { position: point }),
+            iced::Event::Mouse(mouse::Event::ButtonPressed(button)),
+            iced::Event::Mouse(mouse::Event::ButtonReleased(button)),
+        ];
+        let mut messages = Vec::new();
+        ui.update(&events, mouse::Cursor::Available(point), &mut renderer, &mut Null, &mut messages);
+        (size, messages)
+    }
+
+    /// Ponto na borda esquerda do destaque: dentro do padding do destaque, fora do conteúdo.
+    fn borda_esquerda(size: Size) -> Point {
+        Point::new(3.0, size.height / 2.0)
+    }
+
+    /// Ponto logo depois do módulo, do lado de fora dele.
+    fn fora(size: Size) -> Point {
+        Point::new(size.width + 20.0, size.height / 2.0)
+    }
+
+    #[test]
+    fn clique_na_borda_do_destaque_do_perfil_abre_o_menu() {
+        let config = config("");
+        let (size, msgs) = clique(&config, "profile", true, borda_esquerda, mouse::Button::Left);
+        assert!(size.width > 8.0, "o destaque tem padding: largura {}", size.width);
+        assert!(
+            matches!(msgs.as_slice(), [ModuleMessage::Profile(profile::Message::Open(o))] if o == SALA),
+            "clique na borda do destaque deveria abrir o menu: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn clique_fora_do_modulo_nao_gera_mensagem() {
+        let config = config("");
+        let (_, msgs) = clique(&config, "profile", true, fora, mouse::Button::Left);
+        assert!(msgs.is_empty(), "clique fora do módulo não deveria gerar nada: {msgs:?}");
+    }
+
+    #[test]
+    fn clique_na_borda_sem_destaque_vale_no_padding_do_modulo() {
+        // Sem `hover-background` não há destaque, mas o padding do módulo continua sendo da área
+        // do clique (a aparência e a área são as mesmas).
+        let config = config("[bar]\nhover-background =\n[module.profile]\npadding = 0 6\n");
+        let (_, msgs) = clique(&config, "profile", true, borda_esquerda, mouse::Button::Left);
+        assert!(
+            matches!(msgs.as_slice(), [ModuleMessage::Profile(profile::Message::Open(_))]),
+            "clique no padding do módulo deveria abrir o menu: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn clique_na_borda_do_destaque_do_relogio_roda_o_clique_esquerdo() {
+        let config = config("");
+        let (_, msgs) = clique(&config, "clock", true, borda_esquerda, mouse::Button::Left);
+        assert!(
+            matches!(msgs.as_slice(), [ModuleMessage::Clock(clock::Message::Launch { output })] if output == SALA),
+            "clique esquerdo na borda deveria rodar o left-click: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn clique_direito_na_borda_do_destaque_do_relogio_troca_o_formato() {
+        let config = config("");
+        let (_, msgs) = clique(&config, "clock", true, borda_esquerda, mouse::Button::Right);
+        assert!(
+            matches!(msgs.as_slice(), [ModuleMessage::Clock(clock::Message::Toggle)]),
+            "clique direito na borda deveria alternar o formato: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn clique_na_borda_da_central_segue_os_botoes_com_o_servidor_presente() {
+        let mut config = config("");
+        let index = config.index_of("notifications").expect("notificações na configuração");
+        let status = notifications::State { count: 2, open: false, dnd: false };
+        let message = ModuleMessage::Notifications(notifications::Message::Bus(notifications::Event::Status(Some(status))));
+        let _ = config.modules[index].update(message, &niri::State::default());
+
+        let (_, msgs) = clique(&config, "notifications", true, borda_esquerda, mouse::Button::Left);
+        assert!(
+            matches!(msgs.as_slice(), [ModuleMessage::Notifications(notifications::Message::Toggle)]),
+            "clique esquerdo na borda deveria abrir a central: {msgs:?}"
+        );
+        let (_, msgs) = clique(&config, "notifications", true, borda_esquerda, mouse::Button::Middle);
+        assert!(
+            matches!(msgs.as_slice(), [ModuleMessage::Notifications(notifications::Message::ToggleDnd)]),
+            "clique do meio na borda deveria ligar o não perturbe: {msgs:?}"
+        );
+    }
+
+    #[test]
+    fn central_sem_o_servidor_nao_responde_na_borda() {
+        // Sem o rime-notify (sem status), o módulo não tem ações: a borda não gera nada.
+        let config = config("");
+        let (_, msgs) = clique(&config, "notifications", true, borda_esquerda, mouse::Button::Left);
+        assert!(msgs.is_empty(), "sem o rime-notify não deveria haver clique: {msgs:?}");
+    }
 }

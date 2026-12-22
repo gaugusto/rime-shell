@@ -122,12 +122,16 @@ impl Theme {
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
         let color = self.icon_color.unwrap_or(ctx.foreground);
-        let icon: Element<'a, Message> = if self.show_icon {
+        if self.show_icon {
             menu::icon(&self.icon, self.icon_size, color)
         } else {
             iced::widget::Space::new().into()
-        };
-        mouse_area(icon)
+        }
+    }
+
+    /// Clique abre o menu de temas no monitor da barra, por cima da aparência comum.
+    pub fn actions<'a>(&self, ctx: &Context<'a>, element: Element<'a, Message>) -> Element<'a, Message> {
+        mouse_area(element)
             .on_press(Message::Open(ctx.output.to_string()))
             .interaction(mouse::Interaction::Pointer)
             .into()

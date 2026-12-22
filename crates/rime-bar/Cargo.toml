@@ -20,3 +20,9 @@ tokio = { version = "1", features = ["net", "io-util", "time", "macros", "rt"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy"] }
 # Módulo audio: conexão com o servidor PulseAudio (ou pipewire-pulse) pela libpulse.
 libpulse-binding = "2.30"
+
+[dev-dependencies]
+# Testes de clique dos módulos: renderizador de software e interface sem GPU.
+iced_renderer = "0.14"
+iced_runtime = "0.14"
+iced_tiny_skia = "0.14"

@@ -263,7 +263,12 @@ impl Audio {
         for part in parts {
             content = content.push(part);
         }
-        let area = mouse_area(content)
+        content.into()
+    }
+
+    /// Cliques e rolagem do módulo, por cima da aparência comum (veja `Module::view`).
+    pub fn actions<'a>(&self, element: Element<'a, Message>) -> Element<'a, Message> {
+        let area = mouse_area(element)
             .on_right_press(Message::Launch)
             .on_scroll(|delta| {
                 let lines = match delta {

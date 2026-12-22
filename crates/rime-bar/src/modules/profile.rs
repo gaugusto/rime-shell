@@ -110,7 +110,13 @@ impl Profile {
         for part in parts {
             content = content.push(part);
         }
-        mouse_area(content)
+        content.into()
+    }
+
+    /// Clique abre o menu de perfis no monitor da barra, por cima da aparência comum (a área
+    /// clicável é a destacada, com o padding dela).
+    pub fn actions<'a>(&self, ctx: &Context<'a>, element: Element<'a, Message>) -> Element<'a, Message> {
+        mouse_area(element)
             .on_press(Message::Open(ctx.output.to_string()))
             .interaction(mouse::Interaction::Pointer)
             .into()
