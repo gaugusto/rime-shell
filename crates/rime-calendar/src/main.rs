@@ -85,7 +85,7 @@ fn run_gui(cfg: Config, style: Style) -> Result<(), iced_layershell::Error> {
     };
 
     let font = app::base_font(&style);
-    let text_color = style.foreground;
+    let text_color = style.days.foreground;
     let boot = move || App::new(cfg.clone(), style.clone());
     iced_layershell::application(boot, PROGRAM, App::update, App::view)
         .subscription(App::subscription)

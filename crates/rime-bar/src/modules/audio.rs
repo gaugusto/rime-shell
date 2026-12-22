@@ -28,7 +28,20 @@ use rime_core::reader::Reader;
 use super::{Common, Context as BarContext};
 
 pub const KEYS: &[&str] =
-    &["format", "step", "max-volume", "icon-size", "spacing", "muted-foreground", "offline-foreground", "right-click"];
+    &[
+        "format",
+        "step",
+        "max-volume",
+        "icon-size",
+        "show-icon",
+        "icon-color",
+        "icon-position",
+        "show-text",
+        "spacing",
+        "muted-foreground",
+        "offline-foreground",
+        "right-click",
+    ];
 
 const DEFAULT_FORMAT: &str = "{volume}%";
 
@@ -118,6 +131,11 @@ pub struct Audio {
     pub common: Common,
     icons: Icons,
     icon_size: f32,
+    /// Ícone: mostrar, cor (`None` = a do estado) e lado (`true` = à direita do texto).
+    show_icon: bool,
+    icon_color: Option<Color>,
+    icon_right: bool,
+    show_text: bool,
     spacing: f32,
     format: String,
     step: i32,
@@ -163,6 +181,10 @@ impl Audio {
                 high: svg::Handle::from_memory(HIGH),
             },
             icon_size: r.length_opt(section, "icon-size").unwrap_or(common.font_size + 3.0).max(6.0),
+            show_icon: r.boolean(section, "show-icon", true),
+            icon_color: r.color_opt(section, "icon-color").map(Into::into),
+            icon_right: r.choice(section, "icon-position", &[("left", false), ("right", true)], false),
+            show_text: r.boolean(section, "show-text", true),
             spacing: r.length(section, "spacing", 4.0),
             format,
             step: r.integer(section, "step", 1..=50, 5) as i32,
@@ -216,16 +238,30 @@ impl Audio {
         let color = match self.level {
             None => self.offline,
             Some(level) if is_silent(level) => self.muted,
-            Some(_) => self.common.foreground,
+            Some(_) => ctx.foreground,
         };
-        let symbol = svg(self.icons.get(icon).clone())
-            .width(self.icon_size)
-            .height(self.icon_size)
-            .style(move |_, _| svg::Style { color: Some(color) });
-        let mut content = row![symbol].spacing(self.spacing).align_y(iced::Alignment::Center);
-        if let Some(level) = self.level.filter(|_| !self.format.is_empty()) {
-            let label = format_text(&self.format, level.percent);
-            content = content.push(text(label).size(self.common.font_size).font(ctx.font).color(color));
+        let icon_color = self.icon_color.unwrap_or(color);
+        let symbol = self.show_icon.then(|| {
+            svg(self.icons.get(icon).clone())
+                .width(self.icon_size)
+                .height(self.icon_size)
+                .style(move |_, _| svg::Style { color: Some(icon_color) })
+        });
+        let label = self
+            .level
+            .filter(|_| self.show_text && !self.format.is_empty())
+            .map(|level| format_text(&self.format, level.percent))
+            .map(|label| text(label).size(self.common.font_size).font(ctx.font).color(color));
+        let mut content = row![].spacing(self.spacing).align_y(iced::Alignment::Center);
+        let parts: Vec<iced::Element<'a, Message>> = match (symbol, label) {
+            (Some(i), Some(t)) if self.icon_right => vec![t.into(), i.into()],
+            (Some(i), Some(t)) => vec![i.into(), t.into()],
+            (Some(i), None) => vec![i.into()],
+            (None, Some(t)) => vec![t.into()],
+            (None, None) => Vec::new(),
+        };
+        for part in parts {
+            content = content.push(part);
         }
         let area = mouse_area(content)
             .on_right_press(Message::Launch)

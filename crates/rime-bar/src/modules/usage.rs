@@ -23,6 +23,10 @@ pub const KEYS: &[&str] = &[
     "warning",
     "critical",
     "icon-size",
+    "show-icon",
+    "icon-color",
+    "icon-position",
+    "show-text",
     "spacing",
     "warning-foreground",
     "critical-foreground",
@@ -58,6 +62,12 @@ pub struct Look {
     /// Texto com marcadores; vazio = só o ícone.
     pub format: String,
     pub icon_size: f32,
+    /// Ícone: mostrar, cor (`None` = a do texto) e lado (`true` = à direita do texto).
+    pub show_icon: bool,
+    pub icon_color: Option<Color>,
+    pub icon_right: bool,
+    /// Texto (o `format`) junto do ícone.
+    pub show_text: bool,
     pub spacing: f32,
     pub warning: u32,
     pub critical: u32,
@@ -97,6 +107,10 @@ impl Look {
             interval,
             format,
             icon_size: r.length_opt(section, "icon-size").unwrap_or(common.font_size + 3.0).max(6.0),
+            show_icon: r.boolean(section, "show-icon", true),
+            icon_color: r.color_opt(section, "icon-color").map(Into::into),
+            icon_right: r.choice(section, "icon-position", &[("left", false), ("right", true)], false),
+            show_text: r.boolean(section, "show-text", true),
             spacing: r.length(section, "spacing", 4.0),
             warning: r.integer(section, "warning", 0..=100, 70) as u32,
             critical: r.integer(section, "critical", 0..=100, 90) as u32,
@@ -115,7 +129,8 @@ impl Look {
         }
     }
 
-    /// Ícone à esquerda e texto à direita. `label` já vem com os marcadores preenchidos.
+    /// Ícone à esquerda e texto à direita (ou o contrário, com `icon-position`). `label` já vem
+    /// com os marcadores preenchidos.
     pub fn view<'a, M: Clone + 'a>(
         &self,
         icon: &svg::Handle,
@@ -125,13 +140,25 @@ impl Look {
         font: Font,
         launch: M,
     ) -> Element<'a, M> {
-        let symbol = svg(icon.clone())
-            .width(self.icon_size)
-            .height(self.icon_size)
-            .style(move |_, _| svg::Style { color: Some(color) });
-        let mut content = row![symbol].spacing(self.spacing).align_y(Alignment::Center);
-        if !self.format.is_empty() {
-            content = content.push(text(label.to_string()).size(common.font_size).font(font).color(color));
+        let icon_color = self.icon_color.unwrap_or(color);
+        let symbol = self.show_icon.then(|| {
+            svg(icon.clone())
+                .width(self.icon_size)
+                .height(self.icon_size)
+                .style(move |_, _| svg::Style { color: Some(icon_color) })
+        });
+        let label = (self.show_text && !self.format.is_empty())
+            .then(|| text(label.to_string()).size(common.font_size).font(font).color(color));
+        let mut content = row![].spacing(self.spacing).align_y(Alignment::Center);
+        let parts: Vec<Element<'a, M>> = match (symbol, label) {
+            (Some(i), Some(t)) if self.icon_right => vec![t.into(), i.into()],
+            (Some(i), Some(t)) => vec![i.into(), t.into()],
+            (Some(i), None) => vec![i.into()],
+            (None, Some(t)) => vec![t.into()],
+            (None, None) => Vec::new(),
+        };
+        for part in parts {
+            content = content.push(part);
         }
         let area = mouse_area(content).interaction(mouse::Interaction::Pointer);
         if self.left_click.is_some() { area.on_press(launch).into() } else { area.into() }
@@ -205,6 +232,10 @@ mod tests {
             interval: Duration::from_secs(2),
             format: "{usage}%".into(),
             icon_size: 16.0,
+            show_icon: true,
+            icon_color: None,
+            icon_right: false,
+            show_text: true,
             spacing: 4.0,
             warning,
             critical,

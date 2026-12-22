@@ -7,10 +7,15 @@ license.workspace = true
 
 [dependencies]
 rime-core = { workspace = true, features = ["iced", "watch"] }
-iced = { workspace = true, features = ["advanced"] }
+iced = { workspace = true, features = ["advanced", "canvas"] }
 # Sem detecção de tema claro/escuro (consulta o portal): as cores vêm do colors.conf.
 iced_layershell = { version = "0.19", default-features = false }
 zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Para os comandos de controle (--toggle-center, --clear-history), fora do iced.
 tokio = { version = "1", features = ["rt"] }
+
+[dev-dependencies]
+# Renderizador de software só para o teste de layout do cartão (sem GPU).
+iced_renderer = "0.14"
+iced_tiny_skia = "0.14"

@@ -82,19 +82,51 @@ registrado.
 
 ## Configuração
 
-`~/.config/rime-lock/rime-lock.conf` (veja `rime-lock --print-default`). Destaques:
+`~/.config/rime-lock/rime-lock.conf` (veja `rime-lock --print-default`). O que não estiver no
+arquivo usa o padrão embutido. Sintaxes comuns (cor com opacidade, lados, cantos, sombra, fonte):
+veja o README do rime-calendar, que as descreve.
+
+Aparência (só cores, tamanhos e posições; comportamento, teclas e PAM não mudam com elas):
+
+- `[general] position`: onde o conjunto (relógio, data, usuário, campo e mensagens) fica:
+  `top-left`, `top`, `top-right`, `left`, `center` (padrão), `right`, `bottom-left`, `bottom`
+  ou `bottom-right`. `margin` (padrão `0`) afasta o conjunto da borda, só nos lados em que ele
+  encosta. `spacing` é o espaço entre as partes e `clock-date-spacing` (padrão 16) o espaço
+  entre o relógio e a data.
+- `[general] clock-format` com `\n` (barra e n, dois caracteres no `.conf`) quebra a linha:
+  `clock-format = "%H\n%M"` mostra as horas em cima dos minutos.
+- `[panel]`: cartão atrás do relógio, da data, do usuário e do campo: `background`, `border`,
+  `border-width`, `radius`, `padding`, `shadow`. No padrão é transparente e sem espaço.
+- `[clock]`, `[date]`, `[user]`, `[message]`: `font` (vazia = a do programa), `font-size`,
+  `font-weight` e cor. `[clock] line-height` é a altura de linha do relógio (fator, por exemplo
+  `1.0` aperta o relógio empilhado; vazia = 1,3, o padrão do iced).
+- `[background]`: `image`, `dim` (escurecimento, 0 a 1), `dim-color` (vazia = preto) e `blur`.
+  `rime-bg` e `image` escolhem a imagem como antes.
+- `[input]`: `width`, `height`, `radius` (cantos), `shadow`, `border-width` e as cores de borda;
+  `alignment` (`left`, `center` ou `right`: texto e bolinhas dentro do campo); `padding` (espaço
+  interno dos lados; vazio = metade da altura); `show-input-when-empty` (false esconde o campo
+  enquanto ele está vazio e ocioso, o espaço fica reservado); as bolinhas da senha:
+  `dot-size` (vazio = 60% do tamanho do texto), `dot-spacing` (vazio = 60% de uma bolinha),
+  `dot-radius` (vazio = círculo) e `dot-color` (vazio = `foreground`); `feedback-scale` é quanto a
+  bolinha nova cresce no salto.
+- `[message]`: `checking-text` ("Verificando…"), `caps-lock-text` ("Caps Lock ativado"),
+  `wrong-text` ("Senha incorreta") e `box-width` / `box-height`, a caixa reservada para as
+  mensagens (vazias = 1,5 × a largura do campo e 4,2 × o tamanho do texto). Com `position` à direita
+  ou à esquerda, defina `box-width` igual a `[input] width` para o conjunto encostar na margem. A caixa cresce se a
+  mensagem for mais alta, então nada é cortado. `line-gap` (padrão 4) é o espaço entre a mensagem
+  de erro e a de Caps Lock.
+
+Textos e comportamento:
 
 - `[general] pam-service`: padrão `login`.
 - `[general] clock-format` / `date-format` / `locale`: formatos do strftime; nomes de dias
   e meses no idioma de `LC_TIME`/`LANG` ou de `locale`.
-- `[background] image` e `dim`: imagem de fundo (cobre a tela) e escurecimento.
-- `[background] rime-bg`: com `true` (padrão), usa a imagem que o rime-bg está mostrando,
-  lida de `~/.local/state/rime-bg/current` (a do primeiro monitor, em ordem de nome). Se o
-  arquivo não existir ou não indicar nenhuma imagem existente, vale `image`. A imagem é
-  lida da cópia pronta que o rime-bg grava (`~/.local/state/rime-bg/lock.rgba`, já
-  decodificada e no tamanho da tela), então aparece junto com o campo de senha e o
-  relógio. Sem cópia válida, a imagem é decodificada no primeiro desenho e pode aparecer
-  um pouco depois.
+- `[background] rime-bg`: com `true` (padrão), usa a imagem que o rime-bg está mostrando, lida de
+  `~/.local/state/rime-bg/current` (a do primeiro monitor, em ordem de nome). Se o arquivo não
+  existir ou não indicar nenhuma imagem existente, vale `image`. A imagem é lida da cópia pronta
+  que o rime-bg grava (`~/.local/state/rime-bg/lock.rgba`, já decodificada e no tamanho da tela),
+  então aparece junto com o campo de senha e o relógio. Sem cópia válida, a imagem é decodificada
+  no primeiro desenho e pode aparecer um pouco depois.
 - `[background] blur`: desfoque da imagem, em pixels da tela (`0`, o padrão, desliga).
   Para ficar barato, a imagem é reduzida a 1/4 em cada dimensão e desfocada com raio
   proporcional; o desfoque esconde a ampliação ao cobrir a tela, e a textura enviada à
@@ -107,7 +139,7 @@ registrado.
 - `[input] feedback`: a cada tecla digitada, a bolinha nova nasce maior e encolhe até o
   tamanho normal; `feedback = 0` desliga.
 - `[input] shake` / `shake-distance`: duração e deslocamento do tremor; `shake = 0` desliga.
-- `[general] show-caps-lock` e `[message] warning`: aviso de Caps Lock e a cor dele.
+- `[general] show-caps-lock` e `[message] color` / `warning`: aviso de Caps Lock e as cores.
 
 ## Com o niri
 

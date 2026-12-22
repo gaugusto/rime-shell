@@ -3,6 +3,7 @@
 //! Implementa `org.freedesktop.Notifications` no D-Bus da sessão e mostra cada
 //! notificação num popup em layer-shell, empilhados no canto configurado.
 
+mod accent;
 mod app;
 mod dbus;
 mod dnd;
@@ -94,15 +95,17 @@ fn main() -> ExitCode {
         }
     }
     let settings = style::Settings::from_conf(&startup.conf, &startup.palette, &mut startup.diagnostics);
-    // A configuração e os avisos já impressos ficam para reconverter as cores ao trocar de tema.
-    let conf = startup.conf.clone();
+    // Os avisos já impressos ficam para não repeti-los na recarga; o caminho do `.conf` (e o de
+    // `--config`) serve para observar e recarregar a aparência.
     let warned = startup.diagnostics.messages().to_vec();
+    let conf_path = startup.conf_path.clone();
+    let custom = startup.flag_conf().map(std::path::Path::to_path_buf);
     if let Some(code) = startup.finish() {
         return code;
     }
 
     let default_font = settings.body.font;
-    let boot = move || App::new(settings.clone(), options.clone(), conf.clone(), warned.clone());
+    let boot = move || App::new(settings.clone(), options.clone(), warned.clone(), conf_path.clone(), custom.clone());
     let result = iced_layershell::daemon(boot, App::namespace, App::update, App::view)
         .subscription(App::subscription)
         .style(|_, _| iced::theme::Style { background_color: iced::Color::TRANSPARENT, text_color: iced::Color::WHITE })

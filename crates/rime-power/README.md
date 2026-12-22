@@ -19,6 +19,7 @@ Teclas:
 | Tecla | Ação |
 |---|---|
 | `←` `→`, `Tab` `Shift+Tab` | Muda o botão selecionado (dá a volta nas pontas) |
+| `↑` `↓` | Sobe e desce o botão na coluna e na grade (na linha, não faz nada). Na grade, sobe ou desce uma linha, na mesma coluna |
 | `Ctrl+h` / `Ctrl+l` | Igual a `←` / `→`: volta e avança o botão, no estilo do vim (vale também com Shift) |
 | `Enter`, espaço | Ativa o botão selecionado |
 | `l` `s` `r` `d` | Ativa direto Sair, Suspender, Reiniciar e Desligar (as letras são configuráveis) |
@@ -116,11 +117,24 @@ arquivo usa o padrão embutido.
   rime-bg no monitor do menu), `image` (caminho de uma imagem, vazio = nenhuma), `dim` (opacidade
   do escurecimento, 0 a 1) e `blur` (desfoque da imagem em pixels da tela, 0 a 200; 0 desliga).
 - `[window]`: `font` (vazio = a sans-serif do fontconfig).
-- `[row]`: `spacing`, o espaço entre os botões.
-- `[button]`: `width`, `height`, `radius`, `border-width`, `spacing` (ícone e rótulo), `icon-size`,
-  `font-size`, `font-weight`, e as cores de cada estado: `normal-*`, `selected-*` e `confirm-*`
-  (`-background`, `-foreground`, `-border`).
-- `[footer]`: `font-size`, `muted` (dica de teclas) e `alert` (aviso de confirmação).
+- `[layout]`: `orientation` (`row`: uma linha; `column`: uma coluna; `grid`: grade), `columns`
+  (botões por linha, na grade), `position` (onde o conjunto de botões fica, acima do rodapé: os
+  nomes de `top-left` a `bottom-right`, como no rime-launcher) e `margin` (distância do conjunto à
+  borda: um valor ou vertical e horizontal).
+- `[row]`: `spacing`, o espaço entre os botões (na coluna e na grade, entre as linhas também).
+- `[title]`: `text` (vazio = sem título), `font-size`, `font-weight`, `color` e `spacing` (entre o
+  título e os botões).
+- `[panel]`: um painel atrás dos botões e do título. `background` (transparente no padrão),
+  `border`, `border-width` (0 no padrão), `radius` (cantos), `padding` (lados), e a sombra
+  (`shadow`, `shadow-blur`, `shadow-offset`; vazio em `shadow` = sem sombra).
+- `[button]`: `width`, `height`, `radius` (cantos), `border-width`, `spacing` (ícone e rótulo),
+  `icon-size`, `font-size`, `font-weight`, `show-icon` e `show-label` (true/false), `label-position`
+  (`below`: rótulo abaixo do ícone; `right`: à direita; `above`: acima), e a sombra (`shadow`,
+  `shadow-blur`, `shadow-offset`). As cores de cada estado: `normal-*`, `selected-*` e `confirm-*`
+  (`-background`, `-foreground`, `-border`, e `-icon-color`, que vazio usa a cor do texto).
+- `[footer]`: `show` (mostra a dica), `distance` (da base da tela até a linha; 64 no padrão), `font`,
+  `font-size`, `font-weight`, `muted` (cor da dica de teclas), `alert` (cor do aviso de confirmação),
+  `hint` (a dica de teclas) e `confirm-hint` (o aviso "Pressione de novo para confirmar").
 - `[action.logout]`, `[action.suspend]`, `[action.reboot]`, `[action.poweroff]`:
   - `label`: o rótulo do botão;
   - `icon`: nome do ícone freedesktop (vazio = sem ícone; o botão mostra só o rótulo). Procurado

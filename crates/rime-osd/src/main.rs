@@ -65,13 +65,15 @@ fn main() -> ExitCode {
         }
     }
 
-    let conf = startup.conf.clone();
+    // O caminho do `.conf` (e o de `--config`) serve para observar e recarregar a aparência.
+    let conf_path = startup.conf_path.clone();
+    let custom = startup.flag_conf().map(std::path::Path::to_path_buf);
     if let Some(code) = startup.finish() {
         return code;
     }
 
     let default_font = settings.window.font;
-    let boot = move || App::new(settings.clone(), conf.clone());
+    let boot = move || App::new(settings.clone(), custom.clone(), conf_path.clone());
     let result = iced_layershell::daemon(boot, App::namespace, App::update, App::view)
         .subscription(App::subscription)
         .style(|_, _| iced::theme::Style { background_color: Color::TRANSPARENT, text_color: Color::WHITE })

@@ -46,6 +46,16 @@ pub fn theme_state() -> Option<PathBuf> {
     state_dir(crate::SHELL_NAME).map(|d| d.join("theme"))
 }
 
+/// `~/.config/rime-shell/profiles/`: um arquivo `NOME.conf` por perfil de aparência.
+pub fn profiles_dir() -> Option<PathBuf> {
+    config_dir(crate::SHELL_NAME).map(|d| d.join("profiles"))
+}
+
+/// `~/.local/state/rime-shell/profile`: uma linha com o nome do perfil selecionado.
+pub fn profile_state() -> Option<PathBuf> {
+    state_dir(crate::SHELL_NAME).map(|d| d.join("profile"))
+}
+
 /// `~/.local/state/<program>/`.
 pub fn state_dir(program: &str) -> Option<PathBuf> {
     state_home().map(|s| s.join(program))

@@ -78,8 +78,11 @@ Todo programa começa igual (veja `crates/rime-bar/src/main.rs`):
 Regras de configuração que o código precisa respeitar:
 
 - **Camadas**: o `.conf` embutido vale primeiro e `~/.config/<programa>/<programa>.conf`
-  por cima. Valor inválido gera aviso (`arquivo:linha`) e mantém o padrão. Na primeira
-  execução, o arquivo do usuário é criado com o padrão comentado.
+  por cima; por último vale o perfil selecionado (`rime_core::profile`, abaixo). Valor
+  inválido gera aviso (`arquivo:linha`) e mantém a camada anterior. Na primeira
+  execução, o arquivo do usuário é criado com o padrão comentado. `rime_core::load`
+  grava o que falta; `rime_core::reload` (recarga com o programa de pé) não grava nada.
+  `Startup` guarda `conf_path` e `conf_from_flag`; `Startup::flag_conf()` é o `custom` da recarga.
 - **O `.conf` padrão é a referência de chaves**: seções e chaves que não existem nele
   geram aviso de "desconhecida". Opção nova = acrescentar no `.conf` padrão, com
   comentário explicando.
@@ -98,17 +101,30 @@ Regras de configuração que o código precisa respeitar:
   (grava o tema seguinte na ordem de `list_themes`, com volta, e devolve o nome; usado por `rime-bar --next-theme`). Caminhos em
   `paths::themes_dir()` e `paths::theme_state()`. `rime_core::colors::Palette::load`
   monta a paleta completa.
+- **Perfis (`rime_core::profile`)**: um perfil é `~/.config/rime-shell/profiles/NOME.conf`
+  com seções `[programa.secao]` (e `[profile] description`); o selecionado fica em
+  `~/.local/state/rime-shell/profile`. Embutidos em `config/profiles/` (`compacto`, `ilhas`,
+  `padrao`, `vitrine`), gravados na pasta quando faltam; sem seleção vale `padrao`. Só aparência:
+  a lista `RECUSADAS` em `profile.rs` (por programa, seção e chave, com `*`) recusa comando,
+  segurança, hardware e comportamento com aviso; `rime-idle` não aceita perfil. Sem cor literal.
+  API: `list_profiles()`, `current_profile()`, `set_profile(&str)`, `next_profile()`,
+  `description(name) -> Option<String>`, `DEFAULT_PROFILE`, `BUILTIN_PROFILES`. Caminhos em
+  `paths::profiles_dir()` e `paths::profile_state()`. A seleção de nome e a pasta são o módulo
+  interno `named`, compartilhado com os temas.
 - **Aviso de mudança (feature `watch` do rime-core)**:
-  `rime_core::watch::palette_changes() -> UnboundedReceiver<()>`, sem polling (inotify
-  via `notify`, com debounce de 150 ms). Avisa quando muda o estado do tema, a pasta
-  `themes/` (um `.conf`) ou o `colors.conf`. Uso com iced:
-  `iced::Subscription::run(rime_core::watch::palette_changes)`. Cria as pastas pai se
-  faltarem. Os programas que ficam de pé devem usar isso para recarregar as cores.
+  `rime_core::watch::appearance_changes(conf: Option<PathBuf>) -> UnboundedReceiver<()>`, sem
+  polling (inotify via `notify`, com debounce de 150 ms). Avisa quando muda o estado do tema, a
+  pasta `themes/` (um `.conf`), o `colors.conf`, a seleção de perfil, a pasta `profiles/` (um
+  `.conf`) ou o `conf` dado (`None` = só a aparência compartilhada). Uso com iced:
+  `iced::Subscription::run(|| rime_core::watch::appearance_changes(None))`. Cria as pastas pai se
+  faltarem. Os programas que ficam de pé devem usar isso para recarregar a aparência.
   `rime_core::watch::paths_changes(Vec<Target>)` observa arquivos e pastas dados (`Target::File`
   ou `Target::Dir { path, ext }`), com o mesmo filtro e debounce; links simbólicos valem pelo
   caminho do link e pelo real, e emite um aviso logo após armar (para reconferir o estado).
-- Valores comuns têm parsers em `rime_core::value` (`length`, `padding`, `integer`,
-  `boolean`, `duration`, `font_weight`, `list`). Caminhos em `rime_core::paths`
+- Valores comuns têm parsers em `rime_core::value` (`length`, `padding`, `sides`, `corners`,
+  `offset`, `integer`, `boolean`, `duration`, `font_weight`, `list`; `Reader` tem `sides`,
+  `corners` e `shadow(section)`). Cor com opacidade: `surface 85%` (em `Palette::resolve`).
+  Caminhos em `rime_core::paths`
   (respeitam `$XDG_CONFIG_HOME` e `$XDG_STATE_HOME`; estado fica em
   `~/.local/state/<programa>/`).
 - Exceção conhecida: no `rime-idle`, as seções `[timeout.NOME]` do usuário **substituem**
@@ -148,7 +164,8 @@ Regras de configuração que o código precisa respeitar:
   `delay` do logind para rodar `[before-sleep]` antes da suspensão.
 - **rime-bg**: relê o `.conf` e as pastas de imagem pelo aviso `watch::paths_changes`
   (inotify, sem polling; duas assinaturas, a identidade inclui os caminhos); as cores
-  recarregam pelo aviso `palette_changes` (tema e `colors.conf`); decodifica imagens numa
+  recarregam pelo aviso `appearance_changes(None)` (tema, `colors.conf` e perfil) e a
+  recarga do `.conf` usa `rime_core::reload`; decodifica imagens numa
   thread; mantém a imagem anterior desenhada por 3 s após a troca (o iced envia imagens
   grandes à GPU em segundo plano).
 - **rime-power**: fundo como o do rime-lock (imagem desfocada e escurecida, `[background]`).

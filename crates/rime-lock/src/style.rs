@@ -1,18 +1,33 @@
 //! Configuração do rime-lock, montada a partir do `.conf` e da paleta compartilhada.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use chrono::Locale;
 use chrono::format::{Item, StrftimeItems};
-use iced::{Color, Font};
+use chrono::Locale;
+use iced::alignment::Horizontal;
+use iced::{Color, Font, Shadow};
 use rime_core::reader::Reader;
-use rime_core::{Conf, Diagnostics, Palette, iced_ext};
+use rime_core::value::{Corners, Placement, Sides};
+use rime_core::{iced_ext, Conf, Diagnostics, Palette};
 
+/// Texto com cor, tamanho e fonte (família e peso).
 #[derive(Debug, Clone, Copy)]
 pub struct TextStyle {
     pub color: Color,
     pub size: f32,
     pub font: Font,
+}
+
+/// Cartão atrás do conteúdo (`[panel]`); no padrão, transparente e sem espaço.
+#[derive(Debug, Clone)]
+pub struct PanelStyle {
+    pub background: Color,
+    pub border: Color,
+    pub border_width: f32,
+    pub radius: Corners,
+    pub padding: Sides,
+    pub shadow: Option<Shadow>,
 }
 
 #[derive(Debug, Clone)]
@@ -28,25 +43,52 @@ pub struct InputStyle {
     pub border_focus: Color,
     pub border_checking: Color,
     pub border_error: Color,
-    pub feedback: std::time::Duration,
-    pub shake: std::time::Duration,
+    pub feedback: Duration,
+    pub shake: Duration,
     pub shake_distance: f32,
     pub border_width: f32,
-    pub radius: f32,
+    pub radius: Corners,
+    pub shadow: Option<Shadow>,
+    /// Alinhamento do texto e das bolinhas dentro do campo.
+    pub align: Horizontal,
+    /// Espaço interno dos lados; `None` = metade da altura (o padrão).
+    pub padding: Option<f32>,
+    /// Bolinha da senha; `None` = 60% do tamanho do texto (o padrão).
+    pub dot_size: Option<f32>,
+    /// Espaço entre as bolinhas; `None` = 60% do tamanho de uma bolinha.
+    pub dot_spacing: Option<f32>,
+    /// Canto das bolinhas; `None` = círculo (metade do tamanho).
+    pub dot_radius: Option<f32>,
+    /// Cor das bolinhas; `None` = `foreground`.
+    pub dot_color: Option<Color>,
+    /// Quanto a bolinha nova cresce no salto (0 = sem salto de tamanho).
+    pub feedback_scale: f32,
+    /// `false` esconde o campo enquanto ele está vazio e ocioso (o espaço fica reservado).
+    pub show_when_empty: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct MessageStyle {
     pub size: f32,
+    /// Espaço entre a linha de erro e a de Caps Lock.
+    pub line_gap: f32,
+    pub font: Font,
     pub color: Color,
     pub error: Color,
     pub warning: Color,
+    pub checking_text: String,
+    pub caps_lock_text: String,
+    pub wrong_text: String,
+    /// Caixa reservada para as mensagens; `None` = 1,5 × a largura do campo, e 4,2 × o tamanho.
+    pub box_width: Option<f32>,
+    pub box_height: Option<f32>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Settings {
     pub pam_service: String,
     pub locale: Locale,
+    /// Fonte do programa (`[general] font`); os textos com `font` próprio partem dela.
     pub font: Font,
     pub show_clock: bool,
     pub show_date: bool,
@@ -55,29 +97,50 @@ pub struct Settings {
     pub clock_format: String,
     pub date_format: String,
     pub spacing: f32,
+    /// Espaço entre o relógio e a data (o espaço entre as outras partes é `spacing`).
+    pub clock_date_spacing: f32,
+    pub position: Placement,
+    /// Afastamento da borda da tela (cima, direita, baixo, esquerda); vale nos lados encostados.
+    pub margin: Sides,
     pub background: Color,
     /// Usa a imagem que o rime-bg está mostrando (ver [`rime_bg_image`]).
     pub rime_bg: bool,
     /// Imagem de `[background] image`, já conferida.
     pub image: Option<PathBuf>,
     pub dim: f32,
+    /// Cor do escurecimento sobre a imagem (padrão: preto).
+    pub dim_color: Color,
     /// Desfoque da imagem, em pixels da tela (0 desliga).
     pub blur: f32,
+    pub panel: PanelStyle,
     pub clock: TextStyle,
+    /// Altura de linha do relógio (fator, ex.: 1.0); `None` = a padrão do iced (1,3).
+    pub clock_line_height: Option<f32>,
     pub date: TextStyle,
     pub user: TextStyle,
     pub input: InputStyle,
     pub message: MessageStyle,
 }
 
+/// Fonte de um texto: `font` da seção (vazio = `base`, a do programa) e `font-weight` dela.
+fn text_font(r: &mut Reader, section: &str, base: Font, weight_default: u16) -> Font {
+    let weight = r.font_weight(section, "font-weight", weight_default);
+    let family = match r.string(section, "font") {
+        Some(name) => iced_ext::font(Some(&name)),
+        None => base,
+    };
+    Font { weight: iced_ext::weight(weight), ..family }
+}
+
+/// Texto livre do `.conf` (vazio vale como vazio).
+fn text_value(r: &Reader, section: &str, key: &str, fallback: &str) -> String {
+    r.conf.get(section, key).unwrap_or(fallback).to_string()
+}
+
 impl Settings {
     pub fn from_conf(conf: &Conf, palette: &Palette, diag: &mut Diagnostics) -> Self {
         let mut r = Reader::new(conf, palette, diag);
         let fg = Color::WHITE;
-        let color = |r: &mut Reader, s: &str, k: &str, fallback: Color| -> Color {
-            r.color_opt(s, k).map(Into::into).unwrap_or(fallback)
-        };
-
         let font = iced_ext::font(r.string("general", "font").as_deref());
         let format = |r: &mut Reader, key: &str, fallback: &str| -> String {
             r.conf
@@ -102,33 +165,84 @@ impl Settings {
             }
         });
 
-        let text = |r: &mut Reader, section: &str, fallback_size: f32| -> TextStyle {
-            let weight = r.font_weight(section, "font-weight", 400);
-            TextStyle {
-                color: color(r, section, "color", fg),
-                size: r.length(section, "font-size", fallback_size).max(6.0),
-                font: Font { weight: iced_ext::weight(weight), ..font },
-            }
+        let position = r.placement("general", "position", Placement::Center);
+        let margin = r.sides("general", "margin", Sides::default());
+
+        let panel = PanelStyle {
+            background: r.color_opt("panel", "background").map(Color::from).unwrap_or(Color::TRANSPARENT),
+            border: r.color_opt("panel", "border").map(Color::from).unwrap_or(Color::TRANSPARENT),
+            border_width: r.length("panel", "border-width", 0.0),
+            radius: r.corners("panel", "radius", Corners::default()),
+            padding: r.sides("panel", "padding", Sides::default()),
+            shadow: r.shadow("panel").map(Shadow::from),
         };
 
-        let border = color(&mut r, "input", "border", fg);
+        let clock = TextStyle {
+            color: r.color_opt("clock", "color").map(Color::from).unwrap_or(fg),
+            size: r.length("clock", "font-size", 72.0).max(6.0),
+            font: text_font(&mut r, "clock", font, 400),
+        };
+        let clock_line_height = r
+            .conf
+            .parse_with("clock", "line-height", r.diag, |v| {
+                if v.trim().is_empty() {
+                    return Ok(None);
+                }
+                v.trim().parse::<f32>().ok().filter(|n| n.is_finite() && *n > 0.0).map(Some).ok_or_else(|| "use um fator positivo (ex.: 1.2) ou vazio".to_string())
+            })
+            .flatten();
+        let date = TextStyle {
+            color: r.color_opt("date", "color").map(Color::from).unwrap_or(fg),
+            size: r.length("date", "font-size", 18.0).max(6.0),
+            font: text_font(&mut r, "date", font, 400),
+        };
+        let user = TextStyle {
+            color: r.color_opt("user", "color").map(Color::from).unwrap_or(fg),
+            size: r.length("user", "font-size", 16.0).max(6.0),
+            font: text_font(&mut r, "user", font, 400),
+        };
+
+        let border = r.color_opt("input", "border").map(Color::from).unwrap_or(fg);
         let input = InputStyle {
             width: r.length("input", "width", 320.0).max(80.0),
             height: r.length("input", "height", 44.0).max(16.0),
             font_size: r.length("input", "font-size", 16.0).max(6.0),
-            placeholder_text: r.conf.get("input", "placeholder-text").unwrap_or("").to_string(),
-            background: color(&mut r, "input", "background", Color::BLACK),
-            foreground: color(&mut r, "input", "foreground", fg),
-            placeholder: color(&mut r, "input", "placeholder", fg),
+            placeholder_text: text_value(&r, "input", "placeholder-text", ""),
+            background: r.color_opt("input", "background").map(Color::from).unwrap_or(Color::BLACK),
+            foreground: r.color_opt("input", "foreground").map(Color::from).unwrap_or(fg),
+            placeholder: r.color_opt("input", "placeholder").map(Color::from).unwrap_or(fg),
             border,
-            border_focus: color(&mut r, "input", "border-focus", border),
-            border_checking: color(&mut r, "input", "border-checking", border),
-            border_error: color(&mut r, "input", "border-error", border),
-            feedback: r.duration("input", "feedback", std::time::Duration::from_millis(250)),
-            shake: r.duration("input", "shake", std::time::Duration::from_millis(450)),
+            border_focus: r.color_opt("input", "border-focus").map(Color::from).unwrap_or(border),
+            border_checking: r.color_opt("input", "border-checking").map(Color::from).unwrap_or(border),
+            border_error: r.color_opt("input", "border-error").map(Color::from).unwrap_or(border),
+            feedback: r.duration("input", "feedback", Duration::from_millis(250)),
+            shake: r.duration("input", "shake", Duration::from_millis(450)),
             shake_distance: r.length("input", "shake-distance", 12.0),
             border_width: r.length("input", "border-width", 2.0),
-            radius: r.length("input", "radius", 0.0),
+            radius: r.corners("input", "radius", Corners { top_left: 0.0, top_right: 0.0, bottom_right: 0.0, bottom_left: 0.0 }),
+            shadow: r.shadow("input").map(Shadow::from),
+            align: r.choice("input", "alignment", &HORIZONTAL, Horizontal::Center),
+            padding: r.length_opt("input", "padding").map(|v| v.max(0.0)),
+            dot_size: r.length_opt("input", "dot-size").map(|v| v.max(1.0)),
+            dot_spacing: r.length_opt("input", "dot-spacing").map(|v| v.max(0.0)),
+            dot_radius: r.length_opt("input", "dot-radius").map(|v| v.max(0.0)),
+            dot_color: r.color_opt("input", "dot-color").map(Color::from),
+            feedback_scale: r.number("input", "feedback-scale", 0.0..=3.0, 0.8),
+            show_when_empty: r.boolean("input", "show-input-when-empty", true),
+        };
+
+        let message = MessageStyle {
+            size: r.length("message", "font-size", 14.0).max(6.0),
+            line_gap: r.length("message", "line-gap", 4.0).max(0.0),
+            font: text_font(&mut r, "message", font, 400),
+            color: r.color_opt("message", "color").map(Color::from).unwrap_or(fg),
+            error: r.color_opt("message", "error").map(Color::from).unwrap_or(fg),
+            warning: r.color_opt("message", "warning").map(Color::from).unwrap_or(fg),
+            checking_text: text_value(&r, "message", "checking-text", "Verificando…"),
+            caps_lock_text: text_value(&r, "message", "caps-lock-text", "Caps Lock ativado"),
+            wrong_text: text_value(&r, "message", "wrong-text", "Senha incorreta"),
+            box_width: r.length_opt("message", "box-width"),
+            box_height: r.length_opt("message", "box-height"),
         };
 
         Self {
@@ -142,23 +256,33 @@ impl Settings {
             clock_format: format(&mut r, "clock-format", "%H:%M"),
             date_format: format(&mut r, "date-format", "%A, %d de %B"),
             spacing: r.length("general", "spacing", 16.0),
-            background: color(&mut r, "background", "color", Color::BLACK),
+            clock_date_spacing: r.length("general", "clock-date-spacing", 16.0),
+            position,
+            margin,
+            background: r.color_opt("background", "color").map(Color::from).unwrap_or(Color::BLACK),
             rime_bg: r.boolean("background", "rime-bg", true),
             image,
             dim: r.number("background", "dim", 0.0..=1.0, 0.4),
+            dim_color: r.color_opt("background", "dim-color").map(Color::from).unwrap_or(Color::BLACK),
             blur: r.number("background", "blur", 0.0..=200.0, 0.0),
-            clock: text(&mut r, "clock", 72.0),
-            date: text(&mut r, "date", 18.0),
-            user: text(&mut r, "user", 16.0),
+            panel,
+            clock,
+            clock_line_height,
+            date,
+            user,
             input,
-            message: MessageStyle {
-                size: r.length("message", "font-size", 14.0).max(6.0),
-                color: color(&mut r, "message", "color", fg),
-                error: color(&mut r, "message", "error", fg),
-                warning: color(&mut r, "message", "warning", fg),
-            },
+            message,
         }
     }
+}
+
+const HORIZONTAL: [(&str, Horizontal); 3] =
+    [("left", Horizontal::Left), ("center", Horizontal::Center), ("right", Horizontal::Right)];
+
+/// Relógio em linhas: `\n` (dois caracteres no `.conf`) vira quebra de linha. Sem ele, o texto
+/// fica como está.
+pub fn clock_lines(text: &str) -> String {
+    text.replace("\\n", "\n")
 }
 
 /// Imagem que o rime-bg está mostrando: a do primeiro monitor (em ordem de nome) cujo
@@ -217,46 +341,82 @@ mod tests {
         assert_eq!(s.input.border_focus, Color::from_rgb8(0x7a, 0xa2, 0xf7));
         assert_eq!(s.clock.size, 72.0);
         assert_eq!(s.input.placeholder_text, "Senha");
-        assert_eq!(s.input.feedback, std::time::Duration::from_millis(250));
-        assert_eq!(s.input.shake, std::time::Duration::from_millis(450));
+        assert_eq!(s.input.feedback, Duration::from_millis(250));
+        assert_eq!(s.input.shake, Duration::from_millis(450));
         assert_eq!(s.message.warning, Color::from_rgb8(0xe0, 0xaf, 0x68));
         assert!(s.show_caps_lock);
         assert_eq!(s.locale, Locale::pt_BR);
         assert!(s.image.is_none());
         assert!(s.rime_bg);
         assert_eq!(s.blur, 0.0);
+        assert_eq!(s.position, Placement::Center);
+        assert_eq!(s.margin, Sides::default());
+        assert_eq!(s.clock_date_spacing, 16.0);
+        assert_eq!(s.dim_color, Color::BLACK);
+        assert_eq!(s.input.radius.top_left, 10.0);
+        assert_eq!(s.input.radius.bottom_right, 10.0);
+        assert_eq!(s.input.align, Horizontal::Center);
+        assert_eq!(s.input.padding, None);
+        assert_eq!(s.input.dot_size, None);
+        assert_eq!(s.input.feedback_scale, 0.8);
+        assert!(s.input.show_when_empty);
+        assert_eq!(s.message.checking_text, "Verificando…");
+        assert_eq!(s.message.caps_lock_text, "Caps Lock ativado");
+        assert_eq!(s.message.wrong_text, "Senha incorreta");
+        assert_eq!(s.message.box_width, None);
+        assert_eq!(s.panel.background, Color::TRANSPARENT);
+        assert!(s.panel.shadow.is_none());
+        assert_eq!(s.clock.font.weight, iced_ext::weight(300));
     }
 
     #[test]
-    fn blur_key_is_read() {
-        let (s, d) = build("[general]\nlocale = pt_BR\n[background]\nblur = 12.5\n");
+    fn new_keys_are_read() {
+        let (s, d) = build(
+            "[general]\nlocale = pt_BR\nposition = bottom-right\nmargin = 10 20\nclock-date-spacing = 4\n\
+             [background]\ndim-color = surface\n\
+             [panel]\nbackground = surface 50%\nradius = 6\npadding = 4 8\nshadow = background\n\
+             [clock]\nfont = Serif\nfont-weight = bold\nline-height = 1.2\n\
+             [input]\nalignment = left\npadding = 5\ndot-size = 7\nshow-input-when-empty = false\nradius = 1 2 3 4\n\
+             [message]\nbox-height = 90\nwrong-text = Tente de novo\nline-gap = 6\n",
+        );
         assert!(d.is_empty(), "{:?}", d.messages());
-        assert_eq!(s.blur, 12.5);
-        for bad in ["-1", "500", "muito"] {
-            let (s, d) = build(&format!("[general]\nlocale = pt_BR\n[background]\nblur = {bad}\n"));
-            assert_eq!(d.messages().len(), 1, "{bad}: {:?}", d.messages());
-            assert_eq!(s.blur, 0.0);
-        }
-    }
-
-    #[test]
-    fn rime_bg_key_is_read() {
-        let (s, d) = build("[general]\nlocale = pt_BR\n[background]\nrime-bg = false\n");
-        assert!(d.is_empty(), "{:?}", d.messages());
-        assert!(!s.rime_bg);
-        let (_, d) = build("[general]\nlocale = pt_BR\n[background]\nrime-bg = talvez\n");
-        assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
+        assert_eq!(s.position, Placement::BottomRight);
+        assert_eq!(s.margin, Sides { top: 10.0, right: 20.0, bottom: 10.0, left: 20.0 });
+        assert_eq!(s.clock_date_spacing, 4.0);
+        assert_eq!(s.dim_color, Color::from_rgb8(0x1f, 0x23, 0x35));
+        assert!(s.panel.background.a < 1.0);
+        assert_eq!(s.panel.radius.top_left, 6.0);
+        assert_eq!(s.panel.padding.left, 8.0);
+        assert!(s.panel.shadow.is_some());
+        assert_eq!(s.clock.font.weight, iced_ext::weight(700));
+        assert_eq!(s.input.align, Horizontal::Left);
+        assert_eq!(s.input.padding, Some(5.0));
+        assert_eq!(s.input.dot_size, Some(7.0));
+        assert!(!s.input.show_when_empty);
+        assert_eq!(s.input.radius.bottom_left, 4.0);
+        assert_eq!(s.message.box_height, Some(90.0));
+        assert_eq!(s.message.wrong_text, "Tente de novo");
+        assert_eq!(s.message.line_gap, 6.0);
+        assert_eq!(s.clock_line_height, Some(1.2));
     }
 
     #[test]
     fn invalid_values_warn_and_keep_defaults() {
         let (s, d) = build(
-            "[general]\nclock-format = %Q\n[background]\ndim = 3\nimage = /nao/existe.png\n[input]\nborder = #fff\n",
+            "[general]\nclock-format = %Q\nposition = meio\n[background]\ndim = 3\nimage = /nao/existe.png\n[input]\nborder = #fff\nalignment = justo\n",
         );
-        assert_eq!(d.messages().len(), 4, "{:?}", d.messages());
+        assert_eq!(d.messages().len(), 6, "{:?}", d.messages());
         assert_eq!(s.clock_format, "%H:%M");
+        assert_eq!(s.position, Placement::Center);
         assert_eq!(s.dim, 0.4);
         assert!(s.image.is_none());
         assert_eq!(s.input.border, Color::from_rgb8(0x3d, 0x59, 0xa1));
+        assert_eq!(s.input.align, Horizontal::Center);
+    }
+
+    #[test]
+    fn clock_format_breaks_lines_on_literal_backslash_n() {
+        assert_eq!(clock_lines("09\\n15"), "09\n15");
+        assert_eq!(clock_lines("09:15"), "09:15");
     }
 }

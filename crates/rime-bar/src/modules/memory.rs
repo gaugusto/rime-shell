@@ -61,7 +61,7 @@ impl Memory {
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
         let label = label(&self.look.format, self.info);
-        let color = self.look.color_for(self.common.foreground, self.info.map(|i| i.percent()));
+        let color = self.look.color_for(ctx.foreground, self.info.map(|i| i.percent()));
         self.look.view(&self.icon, &label, color, &self.common, ctx.font, Message::Launch)
     }
 

@@ -15,6 +15,8 @@ OPÇÕES COMUNS:
 
 Cores: tema em ~/.config/rime-shell/themes/ (selecionado em ~/.local/state/rime-shell/theme)
 e ajustes em ~/.config/rime-shell/colors.conf (compartilhados por todos os programas).
+Perfis: aparência em ~/.config/rime-shell/profiles/ (selecionado em
+~/.local/state/rime-shell/profile), por cima do .conf do usuário. Sem cores, só aparência.
 ";
 
 #[derive(Debug, Default, Clone)]

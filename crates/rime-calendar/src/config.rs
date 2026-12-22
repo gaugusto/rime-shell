@@ -1,7 +1,8 @@
 //! Opções do rime-calendar: `[general]` do `.conf`, sobrescrito pela linha de comando.
 
 use chrono::{Locale, Weekday};
-use rime_core::{value, Conf, Diagnostics};
+use rime_core::value::{self, Sides};
+use rime_core::{Conf, Diagnostics};
 
 pub fn help() -> String {
     format!(
@@ -92,8 +93,9 @@ pub struct Config {
     pub week_numbers: bool,
     pub locale: Locale,
     pub position: Position,
-    /// [vertical, horizontal] em pixels, como o `margin` da barra.
-    pub margin: [f32; 2],
+    /// Afastamento da borda da tela (cima, direita, baixo, esquerda); só vale nos lados em que o
+    /// painel encosta.
+    pub margin: Sides,
     /// Monitor pedido com `--output`; sem ele, o monitor ativo.
     pub output: Option<String>,
 }
@@ -114,7 +116,9 @@ pub fn parse(args: Vec<String>, conf: &Conf, diag: &mut Diagnostics) -> Result<C
         })
         .unwrap_or_else(system_locale);
     let position = conf.parse_with("general", "position", diag, Position::parse).unwrap_or(Position::Top);
-    let margin = conf.parse_with("general", "margin", diag, value::padding).unwrap_or([36.0, 0.0]);
+    let margin = conf
+        .parse_with("general", "margin", diag, value::sides)
+        .unwrap_or(Sides { top: 36.0, right: 0.0, bottom: 36.0, left: 0.0 });
 
     let mut output = None;
     let mut args = args.into_iter();
@@ -163,7 +167,7 @@ mod tests {
         assert_eq!(c.first_weekday, Weekday::Mon);
         assert!(!c.week_numbers);
         assert_eq!(c.position, Position::Top);
-        assert_eq!(c.margin, [36.0, 0.0]);
+        assert_eq!(c.margin, Sides { top: 36.0, right: 0.0, bottom: 36.0, left: 0.0 });
         assert_eq!(c.output, None);
     }
 
@@ -178,7 +182,9 @@ mod tests {
         assert!(c.week_numbers);
         assert_eq!(c.locale, Locale::pt_BR);
         assert_eq!(c.position, Position::TopRight);
-        assert_eq!(c.margin, [8.0, 12.0]);
+        assert_eq!(c.margin, Sides { top: 8.0, right: 12.0, bottom: 8.0, left: 12.0 });
+        let (m, _) = run("[general]\nmargin = 1 2 3 4\n", &[]);
+        assert_eq!(m.margin, Sides { top: 1.0, right: 2.0, bottom: 3.0, left: 4.0 });
         assert_eq!(c.output.as_deref(), Some("DP-1"));
     }
 

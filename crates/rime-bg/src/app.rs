@@ -121,7 +121,7 @@ impl App {
         let mut subs = vec![
             Subscription::run(niri::events).map(Message::Niri),
             iced::window::close_events().map(Message::WindowClosed),
-            Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged),
+            Subscription::run(|| rime_core::watch::appearance_changes(None)).map(|()| Message::PaletteChanged),
         ];
         // A identidade de cada assinatura inclui o caminho: ela é refeita só quando ele muda.
         if let Some(conf) = self.conf_path() {
@@ -222,7 +222,7 @@ impl App {
     /// Os avisos do `.conf` saem se `verbose` ou se a configuração mudou (sem isso, o aviso
     /// inicial repetiria os avisos do arranque).
     fn reload(&mut self, verbose: bool) -> bool {
-        let mut loaded = rime_core::load(crate::PROGRAM, crate::DEFAULT_CONF, self.custom.as_deref());
+        let mut loaded = rime_core::reload(crate::PROGRAM, crate::DEFAULT_CONF, self.custom.as_deref());
         let config = Config::from_conf(&loaded.conf, &loaded.palette, &mut loaded.diagnostics);
         if verbose || config != self.config {
             loaded.diagnostics.flush();

@@ -21,6 +21,7 @@ rime-shell/
 ├── Cargo.toml                 workspace (versões e dependências compartilhadas)
 ├── config/colors.conf         modelo dos ajustes de cores do usuário (comentado)
 ├── config/themes/             temas embutidos: catppuccin-mocha, dracula, gruvbox-dark, nord, tokyonight-storm
+├── config/profiles/           perfis embutidos: compacto, ilhas, padrao, vitrine
 ├── config/systemd/            unidades do systemd do usuário (rime-notify, rime-bar, rime-idle, rime-bg, rime-osd)
 └── crates/
     ├── rime-core/             biblioteca comum: formato .conf, caminhos XDG, paleta, CLI
@@ -47,6 +48,8 @@ Cada programa embute o seu `.conf` padrão (`crates/<programa>/<programa>.conf`)
 |---|---|
 | `~/.config/rime-shell/themes/NOME.conf` | **Temas de cores**: um arquivo por tema (criados na primeira execução: `catppuccin-mocha`, `dracula`, `gruvbox-dark`, `nord`, `tokyonight-storm`) |
 | `~/.local/state/rime-shell/theme` | Nome do tema selecionado (uma linha, sem `.conf`) |
+| `~/.config/rime-shell/profiles/NOME.conf` | **Perfis de aparência**: um arquivo por perfil (criados na primeira execução: `compacto`, `ilhas`, `padrao`, `vitrine`) |
+| `~/.local/state/rime-shell/profile` | Nome do perfil selecionado (uma linha, sem `.conf`) |
 | `~/.config/rime-shell/colors.conf` | **Ajustes** de cores do usuário, por cima do tema, compartilhados por todos os programas |
 | `~/.config/<programa>/<programa>.conf` | Opções de cada programa (tamanhos, fontes, comportamento) |
 
@@ -83,7 +86,26 @@ Um tema é um `.conf` com a seção `[colors]`. Os temas embutidos são gravados
 
 Nomes de cores de todo tema: `background`, `surface`, `surface-alt`, `selection`, `overlay`, `foreground`, `foreground-dim`, `muted`, `subtle`, `border`, `border-focus`, `accent`, `accent-alt`, `info`, `success`, `warning`, `error`. Uma cor pode apontar para outra (`border-focus = accent`). Um nome que o tema não define usa o valor do padrão embutido.
 
-O `rime-core` oferece o aviso de mudança de tema e cores (feature `watch`, sem polling). A rime-bar, o rime-bg e o rime-notify usam esse aviso e recarregam as cores ao vivo; os demais programas leem as cores ao iniciar.
+O `rime-core` oferece o aviso de mudança de aparência (tema, cores, perfil e os `.conf` das pastas; feature `watch`, sem polling). A rime-bar, o rime-bg, o rime-notify e o rime-osd usam esse aviso e recarregam as cores ao vivo; os demais programas leem as cores ao iniciar.
+
+### Perfis
+
+Um perfil muda a aparência dos programas (formatos, textos, posição, tamanhos, fontes, ordem de módulos e tempos de animação) sem tocar nos seus `.conf`. Ele é um arquivo `~/.config/rime-shell/profiles/NOME.conf` com seções `[programa.secao]`:
+
+```conf
+[profile]
+description = "Barra flutuante com módulos em pílulas"
+
+[rime-bar.bar]
+height = 40
+
+[rime-notify.popup]
+radius = 18
+```
+
+As camadas são: padrão embutido → `.conf` do usuário → perfil selecionado, que vale por cima. O selecionado fica em `~/.local/state/rime-shell/profile`; sem seleção, vale `padrao`, que só tem a descrição e não muda nada. Se o selecionado não existir, aparece um aviso e vale `padrao`.
+
+Perfil não tem cores: chaves de cor aceitam só nomes da paleta, então qualquer tema serve em qualquer perfil. Chaves de comando, segurança, hardware e comportamento (por exemplo `left-click`, `pam-service` ou `timeout`) não valem no perfil: geram um aviso com `arquivo:linha` e são ignoradas. O `rime-idle` não aceita perfil. Um perfil com o mesmo nome em `profiles/` substitui o embutido; arquivos existentes nunca são sobrescritos.
 
 ### Opções comuns de linha de comando
 

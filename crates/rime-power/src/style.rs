@@ -4,13 +4,28 @@ use std::path::PathBuf;
 
 use iced::font::Weight;
 use iced::Color;
-use rime_core::{value, Conf, Diagnostics, Palette};
+use rime_core::iced_ext::weight;
+use rime_core::reader::Reader;
+use rime_core::value::{Corners, Placement, Shadow, Sides};
+use rime_core::{paths, Conf, Diagnostics, Palette};
+
+use crate::menu::Layout;
 
 /// Texto de uma linha (rodapé).
-#[derive(Debug, Clone, Copy)]
-pub struct TextStyle {
+#[derive(Debug, Clone)]
+pub struct FooterStyle {
+    pub show: bool,
+    /// Dica de teclas (com o menu normal).
+    pub hint: String,
+    /// Aviso na confirmação (cor `alert`).
+    pub confirm_hint: String,
     pub size: f32,
     pub color: Color,
+    pub alert: Color,
+    /// Distância da base da tela até o rodapé.
+    pub distance: f32,
+    pub font_family: Option<String>,
+    pub font_weight: Weight,
 }
 
 /// Cores de um botão em um estado.
@@ -19,22 +34,58 @@ pub struct Look {
     pub background: Color,
     pub foreground: Color,
     pub border: Color,
+    /// Cor do ícone; `None` = a cor do texto (`foreground`).
+    pub icon: Option<Color>,
 }
 
-#[derive(Debug, Clone, Copy)]
+/// Onde o rótulo fica em relação ao ícone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LabelPosition {
+    Below,
+    Right,
+    Above,
+}
+
+#[derive(Debug, Clone)]
 pub struct ButtonStyle {
     pub width: f32,
     pub height: f32,
-    pub radius: f32,
+    pub radius: Corners,
     pub border_width: f32,
     /// Espaço entre o ícone e o rótulo.
     pub spacing: f32,
     pub icon_size: f32,
     pub font_size: f32,
     pub font_weight: Weight,
+    pub show_icon: bool,
+    pub show_label: bool,
+    pub label_position: LabelPosition,
+    pub shadow: Option<Shadow>,
     pub normal: Look,
     pub selected: Look,
     pub confirm: Look,
+}
+
+/// Título opcional, em cima dos botões.
+#[derive(Debug, Clone)]
+pub struct TitleStyle {
+    pub text: String,
+    pub size: f32,
+    pub weight: Weight,
+    pub color: Color,
+    /// Espaço entre o título e os botões.
+    pub spacing: f32,
+}
+
+/// Painel opcional atrás dos botões (e do título).
+#[derive(Debug, Clone)]
+pub struct PanelStyle {
+    pub background: Color,
+    pub border: Color,
+    pub border_width: f32,
+    pub radius: Corners,
+    pub padding: Sides,
+    pub shadow: Option<Shadow>,
 }
 
 /// Fundo da tela inteira: a imagem do monitor (desfocada), escurecida pela cor de `color`.
@@ -74,87 +125,61 @@ impl Background {
 pub struct Style {
     pub font_family: Option<String>,
     pub background: Background,
-    /// Espaço entre os botões.
+    /// Como os botões se dispõem: linha, coluna ou grade.
+    pub layout: Layout,
+    /// Onde o conjunto de botões fica (uma das nove posições), acima do rodapé.
+    pub position: Placement,
+    /// Distância do conjunto à borda: vertical e horizontal.
+    pub margin: [f32; 2],
+    /// Espaço entre os botões (e entre as linhas, na coluna e na grade).
     pub row_spacing: f32,
+    pub title: TitleStyle,
+    pub panel: PanelStyle,
     pub button: ButtonStyle,
-    pub footer: TextStyle,
-    /// Cor do aviso "pressione de novo para confirmar".
-    pub footer_alert: Color,
+    pub footer: FooterStyle,
 }
 
-/// Leitor tipado sobre o `.conf`: valores inválidos geram aviso e usam o padrão.
-struct Reader<'a> {
-    conf: &'a Conf,
-    palette: &'a Palette,
-    diag: &'a mut Diagnostics,
+/// Leitor com cores: vazio = não definida (`None`), sem aviso.
+fn color_opt(r: &mut Reader, section: &str, key: &str) -> Option<Color> {
+    r.color_opt(section, key).map(Into::into)
 }
 
-impl Reader<'_> {
-    fn color(&mut self, section: &str, key: &str, fallback: Color) -> Color {
-        let palette = self.palette;
-        self.conf.parse_with(section, key, self.diag, |v| palette.resolve(v)).map(Into::into).unwrap_or(fallback)
-    }
-
-    fn length(&mut self, section: &str, key: &str, fallback: f32) -> f32 {
-        self.conf.parse_with(section, key, self.diag, value::length).unwrap_or(fallback)
-    }
-
-    fn weight(&mut self, section: &str, key: &str, fallback: Weight) -> Weight {
-        self.conf.parse_with(section, key, self.diag, |v| value::font_weight(v).map(weight)).unwrap_or(fallback)
-    }
-
-    /// Cores de um botão: `<prefixo>-background`, `<prefixo>-foreground` e `<prefixo>-border`.
-    fn look(&mut self, prefix: &str, fallback: Look) -> Look {
-        let section = "button";
-        Look {
-            background: self.color(section, &format!("{prefix}-background"), fallback.background),
-            foreground: self.color(section, &format!("{prefix}-foreground"), fallback.foreground),
-            border: self.color(section, &format!("{prefix}-border"), fallback.border),
-        }
-    }
+fn color(r: &mut Reader, section: &str, key: &str, fallback: Color) -> Color {
+    color_opt(r, section, key).unwrap_or(fallback)
 }
 
-/// Converte o peso numérico (100 a 900) do `value` para o peso do iced.
-fn weight(n: u16) -> Weight {
-    match n {
-        100 => Weight::Thin,
-        200 => Weight::ExtraLight,
-        300 => Weight::Light,
-        400 => Weight::Normal,
-        500 => Weight::Medium,
-        600 => Weight::Semibold,
-        700 => Weight::Bold,
-        800 => Weight::ExtraBold,
-        _ => Weight::Black,
+fn text_or(r: &mut Reader, section: &str, key: &str, fallback: &str) -> String {
+    r.conf.get(section, key).map_or_else(|| fallback.to_string(), |v| v.trim().to_string())
+}
+
+fn sides(r: &mut Reader, section: &str, key: &str, fallback: f32) -> Sides {
+    r.sides(section, key, Sides { top: fallback, right: fallback, bottom: fallback, left: fallback })
+}
+
+/// Lista de ícones e rótulo, na ordem: `below`, `right` ou `above`.
+fn label_position(v: &str) -> Result<LabelPosition, String> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "below" => Ok(LabelPosition::Below),
+        "right" => Ok(LabelPosition::Right),
+        "above" => Ok(LabelPosition::Above),
+        _ => Err("use below, right ou above".into()),
     }
 }
 
 impl Style {
     pub fn from_conf(conf: &Conf, palette: &Palette, diag: &mut Diagnostics) -> Self {
-        let mut r = Reader { conf, palette, diag };
+        let mut r = Reader::new(conf, palette, diag);
         let fg = Color::WHITE;
-        let font_family = conf.get("window", "font").map(str::trim).filter(|f| !f.is_empty()).map(String::from);
+        let font_family = r.string("window", "font");
 
         // `dim` vale para a cor do escurecimento; a cor é uma entrada da paleta (sem alfa próprio).
         let background = {
-            let color = r.color("background", "color", Color::BLACK);
-            let dim = r
-                .conf
-                .parse_with("background", "dim", r.diag, |v| {
-                    let n: f32 = v.trim().parse().map_err(|_| "número inválido".to_string())?;
-                    if (0.0..=1.0).contains(&n) { Ok(n) } else { Err("use de 0 a 1".to_string()) }
-                })
-                .unwrap_or(0.6);
-            let blur = r
-                .conf
-                .parse_with("background", "blur", r.diag, |v| {
-                    let n: f32 = v.trim().parse().map_err(|_| "número inválido".to_string())?;
-                    if (0.0..=200.0).contains(&n) { Ok(n) } else { Err("use de 0 a 200".to_string()) }
-                })
-                .unwrap_or(20.0);
-            let rime_bg = r.conf.parse_with("background", "rime-bg", r.diag, value::boolean).unwrap_or(true);
-            let image = r.conf.get("background", "image").map(str::trim).filter(|p| !p.is_empty()).and_then(|p| {
-                let path = rime_core::paths::expand_home(p);
+            let color = color(&mut r, "background", "color", Color::BLACK);
+            let dim = r.number("background", "dim", 0.0..=1.0, 0.6);
+            let blur = r.number("background", "blur", 0.0..=200.0, 20.0);
+            let rime_bg = r.boolean("background", "rime-bg", true);
+            let image = r.string("background", "image").and_then(|p| {
+                let path = paths::expand_home(&p);
                 if path.is_file() {
                     Some(path)
                 } else {
@@ -166,33 +191,89 @@ impl Style {
             Background { scrim: Color { a: color.a * dim, ..color }, blur, rime_bg, image }
         };
 
-        let normal = r.look("normal", Look { background: Color::BLACK, foreground: fg, border: fg });
-        let selected = r.look("selected", normal);
-        let confirm = r.look("confirm", normal);
+        let layout = {
+            let columns = r.integer("layout", "columns", 1..=8, 2).max(1) as usize;
+            let kind = r.choice(
+                "layout",
+                "orientation",
+                &[("row", Layout::Row), ("column", Layout::Column), ("grid", Layout::Grid { columns })],
+                Layout::Row,
+            );
+            match kind {
+                Layout::Grid { .. } => Layout::Grid { columns },
+                other => other,
+            }
+        };
+        let position = r.placement("layout", "position", Placement::Center);
+        let margin = r.padding("layout", "margin", [0.0, 0.0]);
+
+        let look = |r: &mut Reader, prefix: &str, fallback: Look| Look {
+            background: color(r, "button", &format!("{prefix}-background"), fallback.background),
+            foreground: color(r, "button", &format!("{prefix}-foreground"), fallback.foreground),
+            border: color(r, "button", &format!("{prefix}-border"), fallback.border),
+            icon: color_opt(r, "button", &format!("{prefix}-icon-color")),
+        };
+        let normal = look(&mut r, "normal", Look { background: Color::BLACK, foreground: fg, border: fg, icon: None });
+        let selected = look(&mut r, "selected", normal);
+        let confirm = look(&mut r, "confirm", normal);
         let button = ButtonStyle {
             width: r.length("button", "width", 180.0),
             height: r.length("button", "height", 180.0),
-            radius: r.length("button", "radius", 16.0),
+            radius: r.corners("button", "radius", Corners { top_left: 16.0, top_right: 16.0, bottom_right: 16.0, bottom_left: 16.0 }),
             border_width: r.length("button", "border-width", 2.0),
             spacing: r.length("button", "spacing", 14.0),
             icon_size: r.length("button", "icon-size", 64.0),
             font_size: r.length("button", "font-size", 16.0),
-            font_weight: r.weight("button", "font-weight", Weight::Semibold),
+            font_weight: weight(r.font_weight("button", "font-weight", 600)),
+            show_icon: r.boolean("button", "show-icon", true),
+            show_label: r.boolean("button", "show-label", true),
+            label_position: r.conf.parse_with("button", "label-position", r.diag, label_position).unwrap_or(LabelPosition::Below),
+            shadow: r.shadow("button"),
             normal,
             selected,
             confirm,
         };
 
+        let title_color = color(&mut r, "title", "color", fg);
+        let title = TitleStyle {
+            text: r.string("title", "text").unwrap_or_default(),
+            size: r.length("title", "font-size", 28.0).max(6.0),
+            weight: weight(r.font_weight("title", "font-weight", 600)),
+            color: title_color,
+            spacing: r.length("title", "spacing", 24.0),
+        };
+
+        let panel = PanelStyle {
+            background: color(&mut r, "panel", "background", Color::TRANSPARENT),
+            border: color(&mut r, "panel", "border", fg),
+            border_width: r.length("panel", "border-width", 0.0),
+            radius: r.corners("panel", "radius", Corners::default()),
+            padding: sides(&mut r, "panel", "padding", 0.0),
+            shadow: r.shadow("panel"),
+        };
+
+        let footer_muted = color(&mut r, "footer", "muted", fg);
         Self {
             font_family,
             background,
+            layout,
+            position,
+            margin,
             row_spacing: r.length("row", "spacing", 24.0),
+            title,
+            panel,
             button,
-            footer: TextStyle {
+            footer: FooterStyle {
+                show: r.boolean("footer", "show", true),
+                hint: text_or(&mut r, "footer", "hint", "←→/Ctrl+hl ou Tab escolhe · Enter ativa · Esc fecha"),
+                confirm_hint: text_or(&mut r, "footer", "confirm-hint", "Pressione de novo para confirmar"),
                 size: r.length("footer", "font-size", 13.0),
-                color: r.color("footer", "muted", fg),
+                color: footer_muted,
+                alert: color(&mut r, "footer", "alert", fg),
+                distance: r.length("footer", "distance", 64.0),
+                font_family: r.string("footer", "font"),
+                font_weight: weight(r.font_weight("footer", "font-weight", 400)),
             },
-            footer_alert: r.color("footer", "alert", fg),
         }
     }
 }
@@ -207,7 +288,9 @@ mod tests {
         let cconf = Conf::parse(DEFAULT_COLORS, "colors", &mut d);
         let palette = Palette::from_conf(&cconf, &mut d);
         let mut conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
-        conf.merge(Conf::parse(user, "user", &mut d));
+        let user = Conf::parse(user, "user", &mut d);
+        user.warn_unknown_against(&conf, &mut d);
+        conf.merge(user);
         (Style::from_conf(&conf, &palette, &mut d), d)
     }
 
@@ -220,6 +303,21 @@ mod tests {
         assert!(s.background.image.is_none());
         // Sem imagem, a cor de escurecimento é a antiga camada (fundo com opacidade 0.6).
         assert!((s.background.scrim.a - 0.6).abs() < 1e-6, "{}", s.background.scrim.a);
+        assert_eq!(s.layout, Layout::Row);
+        assert_eq!(s.position, Placement::Center);
+        assert_eq!(s.margin, [0.0, 0.0]);
+        assert_eq!(s.footer.distance, 64.0);
+        assert_eq!(s.row_spacing, 24.0);
+        assert!(s.title.text.is_empty());
+        assert_eq!(s.panel.background, Color::TRANSPARENT);
+        assert_eq!(s.panel.border_width, 0.0);
+        assert!(s.panel.shadow.is_none());
+        assert!(s.button.shadow.is_none());
+        assert_eq!(s.button.radius.top_left, 16.0);
+        assert_eq!(s.button.label_position, LabelPosition::Below);
+        assert!(s.button.show_icon && s.button.show_label);
+        assert_eq!(s.button.normal.icon, None);
+        assert_eq!(s.footer.hint, "←→/Ctrl+hl ou Tab escolhe · Enter ativa · Esc fecha");
     }
 
     #[test]
@@ -244,5 +342,45 @@ mod tests {
         assert_eq!(s.background.image_for(Some("DP-2"), &current), Some(PathBuf::from("/caminho/da/config.png")));
         s.background.rime_bg = false;
         assert_eq!(s.background.image_for(None, &current), Some(PathBuf::from("/caminho/da/config.png")));
+    }
+
+    #[test]
+    fn opcoes_novas() {
+        let (s, d) = build(
+            "[layout]\norientation = grid\ncolumns = 3\nposition = bottom-right\nmargin = 10 20\n\
+             [title]\ntext = Energia\n[panel]\nbackground = surface\nborder-width = 2\npadding = 8\nshadow = background\n\
+             [button]\nradius = 4 8 12 16\nshow-label = false\nlabel-position = above\nnormal-icon-color = accent\n\
+             [footer]\ndistance = 30\nshow = false\nhint = Setas\n",
+        );
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(s.layout, Layout::Grid { columns: 3 });
+        assert_eq!(s.position, Placement::BottomRight);
+        assert_eq!(s.margin, [10.0, 20.0]);
+        assert_eq!(s.title.text, "Energia");
+        assert_eq!(s.panel.border_width, 2.0);
+        assert_eq!(s.panel.padding.top, 8.0);
+        assert!(s.panel.shadow.is_some());
+        assert_eq!(s.button.radius.bottom_left, 16.0);
+        assert!(!s.button.show_label);
+        assert_eq!(s.button.label_position, LabelPosition::Above);
+        assert!(s.button.normal.icon.is_some());
+        assert!(s.button.selected.icon.is_none());
+        assert_eq!(s.footer.distance, 30.0);
+        assert!(!s.footer.show);
+        assert_eq!(s.footer.hint, "Setas");
+    }
+
+    #[test]
+    fn coluna_ignora_colunas() {
+        let (s, _) = build("[layout]\norientation = column\ncolumns = 5\n");
+        assert_eq!(s.layout, Layout::Column);
+    }
+
+    #[test]
+    fn posicao_invalida_avisa() {
+        let (s, d) = build("[layout]\nposition = meio\nmargin = 1 2 3\n[button]\nlabel-position = left\n");
+        assert_eq!(d.messages().len(), 3, "{:?}", d.messages());
+        assert_eq!(s.position, Placement::Center);
+        assert_eq!(s.button.label_position, LabelPosition::Below);
     }
 }

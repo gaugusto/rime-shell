@@ -131,7 +131,7 @@ impl Clock {
     }
 
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
-        let label = text(&self.text).size(self.common.font_size).font(ctx.font).color(self.common.foreground);
+        let label = text(&self.text).size(self.common.font_size).font(ctx.font).color(ctx.foreground);
         let mut area = mouse_area(label);
         if self.left_click.is_some() {
             area = area.on_press(Message::Launch { output: ctx.output.to_string() });
@@ -251,6 +251,7 @@ fn system_locale() -> Locale {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rime_core::value::{Corners, Sides};
     use iced::Color;
 
     #[test]
@@ -274,9 +275,16 @@ mod tests {
         let common = Common {
             foreground: Color::WHITE,
             background: None,
-            padding: [0.0, 0.0],
-            radius: 0.0,
+            border: Color::TRANSPARENT,
+            border_width: 0.0,
+            radius: Corners::default(),
+            padding: Sides::default(),
+            min_width: 0.0,
+            font: iced::Font::DEFAULT,
             font_size: 13.0,
+            hover_background: None,
+            hover_foreground: None,
+            fill_height: true,
         };
         let clock = |format_alt: Option<&str>, alt: bool| Clock {
             common,

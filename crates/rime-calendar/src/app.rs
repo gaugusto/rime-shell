@@ -2,6 +2,7 @@
 //! Um clique fora do painel fecha; as teclas mudam o mês e fecham.
 
 use chrono::{Datelike, Local, NaiveDate, Weekday};
+use iced::font::Weight;
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::button::{self as btn};
 use iced::widget::{button, column, container, mouse_area, row, stack, text, Space};
@@ -10,14 +11,9 @@ use iced_layershell::to_layer_message;
 
 use crate::calendar::{self, Month, WEEKS};
 use crate::config::Config;
-use rime_core::instance::{self, Remote};
-use crate::style::{Style, TodayPanelStyle};
+use crate::style::{PanelPosition, Style, TodayPanelStyle};
 use crate::time::{self, Precision};
-
-/// Espessura do anel que mostra o cursor sobre o dia de hoje (ele mantém o próprio fundo).
-const TODAY_RING_WIDTH: f32 = 2.0;
-/// Espaço entre o mês de ano e a linha do horário no painel "hoje".
-const TIME_GAP: f32 = 14.0;
+use rime_core::instance::{self, Remote};
 
 #[to_layer_message]
 #[derive(Debug, Clone)]
@@ -41,7 +37,6 @@ pub enum Message {
 pub struct App {
     cfg: Config,
     style: Style,
-    font: Font,
     today: NaiveDate,
     shown: Month,
     /// Com que frequência o horário muda (segundo se o formato mostra segundos).
@@ -50,16 +45,15 @@ pub struct App {
 
 /// Fonte padrão definida pelo `.conf` (`[window] font`; vazio = a sans-serif do fontconfig).
 pub fn base_font(style: &Style) -> Font {
-    rime_core::iced_ext::font(style.font_family.as_deref())
+    style.font
 }
 
 impl App {
     pub fn new(cfg: Config, style: Style) -> (Self, Task<Message>) {
         let today = Local::now().date_naive();
-        let font = base_font(&style);
         let format = style.today_panel.as_ref().and_then(|p| p.time_format.as_deref());
         let precision = Precision::for_format(format);
-        (Self { cfg, style, font, today, shown: Month::of(today), precision }, Task::none())
+        (Self { cfg, style, today, shown: Month::of(today), precision }, Task::none())
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -93,58 +87,52 @@ impl App {
         ])
     }
 
-    /// Mês e ano com a inicial maiúscula, no idioma configurado (ex.: "Dezembro 2026").
-    fn month_name(&self, date: NaiveDate) -> String {
-        capitalize(&date.format_localized("%B %Y", self.cfg.locale).to_string())
+    /// Data formatada no idioma configurado, com a inicial maiúscula (ex.: "Dezembro 2026").
+    fn localized(&self, date: NaiveDate, format: &str) -> String {
+        capitalize(&date.format_localized(format, self.cfg.locale).to_string())
     }
 
     pub fn view(&self) -> Element<'_, Message> {
         let st = &self.style;
         let month = self.shown;
         let grid = month.grid(self.cfg.first_weekday);
-        let grid_width = st.cell_width * 7.0
-            + if self.cfg.week_numbers { st.week_width + st.spacing } else { 0.0 };
+        let week_numbers = self.cfg.week_numbers;
+        // Colunas: sete dias, e o número da semana (se houver) com a folga que já existia.
+        let columns = 7 + usize::from(week_numbers);
+        let grid_width = st.days.cell_width * 7.0
+            + st.days.spacing * (columns - 1) as f32
+            + if week_numbers { st.week.width + st.spacing } else { 0.0 };
 
-        let header = row![
-            self.nav_button("‹", Message::Months(-1), st.header_size),
-            button(
-                text(self.month_name(month.first_day()))
-                    .size(st.header_size)
-                    .font(Font { weight: st.header_weight, ..self.font })
-                    .color(st.header_foreground)
-                    .align_x(alignment::Horizontal::Center),
-            )
-            .on_press(Message::Today)
-            .width(Length::Fill)
-            .padding([4, 8])
-            .style(self.button_style(st.header_radius)),
-            self.nav_button("›", Message::Months(1), st.header_size),
-        ]
-        .spacing(st.spacing)
-        .align_y(alignment::Vertical::Center);
-
-        let mut weekdays = row![].spacing(0);
-        if self.cfg.week_numbers {
-            weekdays = weekdays.push(Space::new().width(Length::Fixed(st.week_width)));
-        }
-        for day in grid[0].iter() {
-            let label = capitalize(&day.format_localized("%a", self.cfg.locale).to_string());
-            weekdays = weekdays.push(
-                container(text(label).size(st.weekday.size).color(st.weekday.color).font(self.font))
-                    .width(Length::Fixed(st.cell_width))
-                    .align_x(alignment::Horizontal::Center),
-            );
+        let mut calendar = column![].spacing(st.spacing).width(Length::Fixed(grid_width));
+        if st.header.show {
+            calendar = calendar.push(self.header());
         }
 
-        let mut weeks = column![].spacing(0);
+        if st.weekdays.show {
+            let mut weekdays = row![].spacing(st.days.spacing);
+            if week_numbers {
+                weekdays = weekdays.push(Space::new().width(Length::Fixed(st.week.width)));
+            }
+            for day in grid[0].iter() {
+                let label = self.localized(*day, &st.weekdays.format);
+                weekdays = weekdays.push(
+                    container(text(label).size(st.weekdays.text.size).color(st.weekdays.text.color).font(st.weekdays.text.font))
+                        .width(Length::Fixed(st.days.cell_width))
+                        .align_x(alignment::Horizontal::Center),
+                );
+            }
+            calendar = calendar.push(weekdays);
+        }
+
+        let mut weeks = column![].spacing(st.days.spacing);
         for week in grid.iter().take(WEEKS) {
-            let mut line = row![].spacing(0);
-            if self.cfg.week_numbers {
+            let mut line = row![].spacing(st.days.spacing);
+            if week_numbers {
                 let number = calendar::iso_week(week).to_string();
                 line = line.push(
-                    container(text(number).size(st.week_size).color(st.week_color).font(self.font))
-                        .width(Length::Fixed(st.week_width))
-                        .height(Length::Fixed(st.cell_height))
+                    container(text(number).size(st.week.text.size).color(st.week.text.color).font(st.week.text.font))
+                        .width(Length::Fixed(st.week.width))
+                        .height(Length::Fixed(st.days.cell_height))
                         .align_x(alignment::Horizontal::Center)
                         .align_y(alignment::Vertical::Center),
                 );
@@ -154,58 +142,76 @@ impl App {
             }
             weeks = weeks.push(line);
         }
+        calendar = calendar.push(weeks);
 
-        let footer = row![
-            button(text("Hoje").size(st.footer.size).color(st.footer.color).font(self.font))
-                .on_press(Message::Today)
-                .padding([2, 8])
-                .style(self.button_style(st.header_radius)),
-            Space::new().width(Length::Fill),
-            text("←→ mês · ↑↓ ano · Esc fecha").size(st.footer.size).color(st.footer.color).font(self.font),
-        ]
-        .align_y(alignment::Vertical::Center);
+        if st.footer.show {
+            let footer = row![
+                button(text(st.footer.today_text.as_str()).size(st.footer.text.size).color(st.footer.text.color).font(st.footer.text.font))
+                    .on_press(Message::Today)
+                    .padding(st.footer.today_padding)
+                    .style(self.button_style(st.header.radius)),
+                Space::new().width(Length::Fill),
+                text(st.footer.hint.as_str()).size(st.footer.text.size).color(st.footer.text.color).font(st.footer.text.font),
+            ]
+            .align_y(alignment::Vertical::Center);
+            calendar = calendar.push(footer);
+        }
 
-        let calendar = column![header, weekdays, weeks, footer]
-            .spacing(st.spacing)
-            .width(Length::Fixed(grid_width));
-
-        // Com o painel "hoje", ele fica à esquerda da grade e o divisor fica no meio do vão entre
-        // os dois. O divisor é uma camada sobreposta (stack): ela assume a altura da grade sem que
-        // a linha inteira precise de altura `Fill`, que esticaria o painel até a borda da tela.
+        // Com o painel "hoje", ele fica numa das laterais da grade (ou acima dela).
         let content: Element<'_, Message> = match &st.today_panel {
-            Some(panel) => {
-                let base = row![self.today_panel(panel), Space::new().width(Length::Fixed(panel.spacing)), calendar]
-                    .align_y(alignment::Vertical::Center);
-                let divider_x = panel.width + panel.spacing / 2.0 - 0.5;
-                let line = container(Space::new().width(Length::Fixed(1.0)).height(Length::Fill))
-                    .height(Length::Fill)
-                    .style(container_fill(panel.divider));
-                let overlay = container(line)
-                    .padding(Padding { left: divider_x, ..Padding::ZERO })
-                    .height(Length::Fill);
-                stack![base, overlay].into()
-            }
+            Some(panel) => self.with_today_panel(panel, calendar.into(), grid_width),
             None => calendar.into(),
         };
 
         let (background, border, radius, border_width) = (st.background, st.border, st.radius, st.border_width);
+        let shadow = st.shadow.unwrap_or_default();
         let panel = container(content)
             .padding(st.padding)
             .style(move |_: &Theme| container::Style {
                 background: Some(background.into()),
                 border: Border { color: border, width: border_width, radius: radius.into() },
+                shadow,
                 ..container::Style::default()
             });
         // Clique dentro do painel não chega à superfície de tela cheia (que fecha).
         let panel = mouse_area(panel).on_press(Message::Ignore);
 
+        let veil = st.veil;
         let placed = container(panel)
             .width(Length::Fill)
             .height(Length::Fill)
             .padding(self.placement())
             .align_x(self.h_align())
-            .align_y(self.v_align());
+            .align_y(self.v_align())
+            .style(move |_: &Theme| container::Style { background: Some(veil.into()), ..container::Style::default() });
         mouse_area(placed).on_press(Message::Close).into()
+    }
+
+    /// Linha do cabeçalho: ‹ (se houver botões), título (clicar volta a hoje) e › .
+    fn header(&self) -> Element<'_, Message> {
+        let h = &self.style.header;
+        let title = button(
+            text(self.localized(self.shown.first_day(), &h.month_format))
+                .size(h.text.size)
+                .font(h.text.font)
+                .color(h.text.color)
+                .width(Length::Fill)
+                .align_x(h.align),
+        )
+        .on_press(Message::Today)
+        .width(Length::Fill)
+        .padding(h.title_padding)
+        .style(self.button_style(h.radius));
+
+        let mut line = row![].spacing(self.style.spacing).align_y(alignment::Vertical::Center);
+        if h.show_buttons {
+            line = line.push(self.nav_button(&h.prev_text, Message::Months(-1)));
+        }
+        line = line.push(title);
+        if h.show_buttons {
+            line = line.push(self.nav_button(&h.next_text, Message::Months(1)));
+        }
+        line.into()
     }
 
     /// Uma célula do dia: hoje tem fundo próprio, outros meses ficam esmaecidos. Com o cursor
@@ -215,17 +221,19 @@ impl App {
         let st = &self.style;
         let kind = month.kind_of(date, self.today);
         let weekend = matches!(date.weekday(), Weekday::Sat | Weekday::Sun);
-        let (color, background) = match kind {
-            calendar::DayKind::Today => (st.today_foreground, Some(st.today_background)),
-            calendar::DayKind::Current if weekend => (st.weekend, None),
-            calendar::DayKind::Current => (st.foreground, None),
-            calendar::DayKind::Other => (st.muted, None),
+        let (color, background, font) = match kind {
+            calendar::DayKind::Today => (st.today.foreground, Some(st.today.background), st.today.font),
+            calendar::DayKind::Current if weekend => (st.days.weekend, st.days.weekend_background, st.days.font),
+            calendar::DayKind::Current => (st.days.foreground, None, st.days.font),
+            calendar::DayKind::Other => (st.days.muted, None, st.days.font),
         };
+        let hidden = kind == calendar::DayKind::Other && !st.days.show_other_months;
         let press = match kind {
-            calendar::DayKind::Other => Message::Show(Month::of(date)),
+            calendar::DayKind::Other if !hidden => Message::Show(Month::of(date)),
             _ => Message::Ignore,
         };
-        let label = container(text(date.day().to_string()).size(st.day_size).color(color).font(self.font))
+        let label_text = if hidden { String::new() } else { date.day().to_string() };
+        let label = container(text(label_text).size(st.days.size).color(color).font(font))
             .width(Length::Fill)
             .height(Length::Fill)
             .align_x(alignment::Horizontal::Center)
@@ -233,8 +241,8 @@ impl App {
         // `on_press` faz o botão receber o cursor (status Hovered); sem ele, o status seria Disabled.
         button(label)
             .on_press(press)
-            .width(Length::Fixed(st.cell_width))
-            .height(Length::Fixed(st.cell_height))
+            .width(Length::Fixed(st.days.cell_width))
+            .height(Length::Fixed(st.days.cell_height))
             .padding(0)
             .style(self.day_style(kind, background))
             .into()
@@ -243,15 +251,22 @@ impl App {
     /// Fundo de uma célula: `base` no repouso; com o cursor em cima, `day-hover-background`.
     /// No dia de hoje o fundo não muda: aparece um anel da mesma cor, para não apagar a marcação.
     fn day_style(&self, kind: calendar::DayKind, base: Option<Color>) -> impl Fn(&Theme, btn::Status) -> btn::Style + use<> {
-        let hover = self.style.day_hover_background;
-        let radius = self.style.day_radius;
+        let hover = self.style.days.hover_background;
         let today = kind == calendar::DayKind::Today;
+        let radius = if today { self.style.today.radius } else { self.style.days.radius };
+        let (fixed_border, fixed_width) = (self.style.today.border, self.style.today.border_width);
+        let ring_width = self.style.today.ring_width;
         move |_: &Theme, status: btn::Status| {
             let hovered = matches!(status, btn::Status::Hovered | btn::Status::Pressed);
             let (background, border) = match (hovered, today) {
-                (false, _) => (base, Border::default()),
+                (false, false) => (base, Border::default()),
                 (true, false) => (Some(hover), Border::default()),
-                (true, true) => (base, Border { color: hover, width: TODAY_RING_WIDTH, radius: 0.0.into() }),
+                // Sem cor, a borda não existe: uma borda transparente ainda recortaria o fundo.
+                (false, true) if fixed_border.a > 0.0 => {
+                    (base, Border { color: fixed_border, width: fixed_width, radius: 0.0.into() })
+                }
+                (false, true) => (base, Border::default()),
+                (true, true) => (base, Border { color: hover, width: ring_width, radius: 0.0.into() }),
             };
             btn::Style {
                 background: background.map(Into::into),
@@ -261,48 +276,118 @@ impl App {
         }
     }
 
-    /// Painel "hoje": número do dia, dia da semana por extenso, mês de ano e horário. Fica
-    /// centralizado na altura da grade (pelo alinhamento da linha). Clicar nele volta ao mês atual.
-    fn today_panel(&self, panel: &TodayPanelStyle) -> Element<'_, Message> {
+    /// Dispõe o painel "hoje" em volta da grade. À esquerda ou à direita, o divisor vertical fica
+    /// no meio do vão; acima, é horizontal. O divisor é uma camada sobreposta (stack): ela assume
+    /// a altura da grade sem que a linha inteira precise de altura `Fill`, que esticaria o painel
+    /// até a borda da tela.
+    fn with_today_panel<'a>(
+        &'a self,
+        panel: &'a TodayPanelStyle,
+        calendar: Element<'a, Message>,
+        grid_width: f32,
+    ) -> Element<'a, Message> {
+        let width = panel.divider_width;
+        let fill = |color: Color| move |_: &Theme| container::Style { background: Some(color.into()), ..container::Style::default() };
+        match panel.position {
+            PanelPosition::Top => {
+                let body = self.today_panel(panel, Length::Fill);
+                let half = panel.spacing / 2.0;
+                let rule: Element<'_, Message> = if width > 0.0 {
+                    container(Space::new().width(Length::Fill).height(Length::Fixed(width)))
+                        .width(Length::Fill)
+                        .style(fill(panel.divider))
+                        .into()
+                } else {
+                    Space::new().height(Length::Fixed(0.0)).into()
+                };
+                // Com a largura da grade: o painel (`Fill`) não estica o conjunto até a borda da tela.
+                column![body, Space::new().height(Length::Fixed(half)), rule, Space::new().height(Length::Fixed(half)), calendar]
+                    .width(Length::Fixed(grid_width))
+                    .align_x(alignment::Horizontal::Center)
+                    .into()
+            }
+            PanelPosition::Left | PanelPosition::Right => {
+                let left = panel.position == PanelPosition::Left;
+                let body = self.today_panel(panel, Length::Fixed(panel.width));
+                let gap = Space::new().width(Length::Fixed(panel.spacing));
+                let base: Element<'_, Message> = if left {
+                    row![body, gap, calendar]
+                } else {
+                    row![calendar, gap, body]
+                }
+                .align_y(alignment::Vertical::Center)
+                .into();
+                if width <= 0.0 {
+                    return base;
+                }
+                // Meio do vão entre o painel e a grade; a linha tem a espessura do divisor.
+                let edge = if left { panel.width } else { grid_width };
+                let divider_x = edge + panel.spacing / 2.0 - width / 2.0;
+                let line = container(Space::new().width(Length::Fixed(width)).height(Length::Fill))
+                    .height(Length::Fill)
+                    .style(fill(panel.divider));
+                let overlay = container(line).padding(Padding { left: divider_x, ..Padding::ZERO }).height(Length::Fill);
+                stack![base, overlay].into()
+            }
+        }
+    }
+
+    /// Painel "hoje": número do dia, dia da semana, mês de ano e horário, cada linha opcional.
+    /// Fica centralizado na altura da grade (pelo alinhamento da linha). Clicar nele volta ao
+    /// mês atual.
+    fn today_panel(&self, panel: &TodayPanelStyle, width: Length) -> Element<'_, Message> {
         let today = self.today;
-        let number = text(today.day().to_string())
-            .size(panel.day_size)
-            .font(Font { weight: panel.day_weight, ..self.font })
-            .color(panel.day_color);
-        let weekday = capitalize(&today.format_localized("%A", self.cfg.locale).to_string());
-        let mut lines = column![
-            number,
-            text(weekday).size(panel.font_size).color(panel.foreground).font(self.font),
-            text(self.month_name(today)).size(panel.font_size).color(panel.muted).font(self.font),
-        ]
-        .align_x(alignment::Horizontal::Center);
-        // Horário logo abaixo de "Mês Ano"; vazio em `time-format` esconde a linha.
+        let mut lines = column![].align_x(alignment::Horizontal::Center);
+        if panel.show_day {
+            let number = text(today.day().to_string()).size(panel.day.size).font(panel.day.font).color(panel.day.color);
+            lines = lines.push(number);
+        }
+        if panel.show_weekday {
+            let weekday = self.localized(today, &panel.weekday_format);
+            lines = lines.push(text(weekday).size(panel.weekday.size).color(panel.weekday.color).font(panel.weekday.font));
+        }
+        if panel.show_month {
+            let month = self.localized(today, &panel.month_format);
+            lines = lines.push(text(month).size(panel.month.size).color(panel.month.color).font(panel.month.font));
+        }
+        // Horário logo abaixo; sem `time-format` a linha some.
         if let Some(format) = &panel.time_format {
             let now = Local::now().format_localized(format, self.cfg.locale).to_string();
-            let time = text(now)
-                .size(panel.time_size)
-                .font(Font { weight: panel.time_weight, ..self.font })
-                .color(panel.time_color);
-            lines = lines.push(container(time).padding(Padding { top: TIME_GAP, ..Padding::ZERO }));
+            let time = text(now).size(panel.time.size).font(panel.time.font).color(panel.time.color);
+            lines = lines.push(container(time).padding(Padding { top: panel.time_gap, ..Padding::ZERO }));
         }
 
         let clickable = mouse_area(container(lines).width(Length::Fill).align_x(alignment::Horizontal::Center))
             .on_press(Message::Today);
-        container(clickable).width(Length::Fixed(panel.width)).align_y(alignment::Vertical::Center).into()
+        let background = panel.background;
+        let (radius, padding) = (panel.radius, panel.padding);
+        container(clickable)
+            .width(width)
+            .padding(padding)
+            .align_y(alignment::Vertical::Center)
+            .style(move |_: &Theme| container::Style {
+                background: Some(background.into()),
+                border: Border { radius: radius.into(), ..Border::default() },
+                ..container::Style::default()
+            })
+            .into()
     }
 
-    fn nav_button(&self, label: &str, message: Message, size: f32) -> Element<'_, Message> {
-        button(text(label.to_string()).size(size).color(self.style.header_foreground).font(self.font))
+    fn nav_button(&self, label: &str, message: Message) -> Element<'_, Message> {
+        let h = &self.style.header;
+        // Os botões ‹ › usam o peso normal, como antes; o título é que leva `font-weight`.
+        let font = Font { weight: Weight::Normal, ..h.text.font };
+        button(text(label.to_string()).size(h.text.size).color(h.text.color).font(font))
             .on_press(message)
-            .padding([2, 10])
-            .style(self.button_style(self.style.header_radius))
+            .padding(h.nav_padding)
+            .style(self.button_style(h.radius))
             .into()
     }
 
     /// Botão sem fundo; com o cursor em cima, usa `hover-background`.
     fn button_style(&self, radius: f32) -> impl Fn(&Theme, btn::Status) -> btn::Style + use<> {
-        let hover = self.style.hover_background;
-        let fg = self.style.header_foreground;
+        let hover = self.style.header.hover_background;
+        let fg = self.style.header.text.color;
         move |_: &Theme, status: btn::Status| {
             let hovered = matches!(status, btn::Status::Hovered | btn::Status::Pressed);
             btn::Style {
@@ -314,16 +399,15 @@ impl App {
         }
     }
 
-    /// Afastamento do painel até a borda: a margem vertical vale no topo ou na base, a
-    /// horizontal na esquerda ou na direita.
+    /// Afastamento do painel até a borda: cada lado vale só se o painel encosta nele.
     fn placement(&self) -> Padding {
-        let [v, h] = self.cfg.margin;
+        let m = self.cfg.margin;
         let p = self.cfg.position;
         Padding {
-            top: if p.is_top() { v } else { 0.0 },
-            bottom: if p.is_bottom() { v } else { 0.0 },
-            left: if p.is_left() { h } else { 0.0 },
-            right: if p.is_right() { h } else { 0.0 },
+            top: if p.is_top() { m.top } else { 0.0 },
+            bottom: if p.is_bottom() { m.bottom } else { 0.0 },
+            left: if p.is_left() { m.left } else { 0.0 },
+            right: if p.is_right() { m.right } else { 0.0 },
         }
     }
 
@@ -372,11 +456,6 @@ fn handle_event(event: Event, _status: event::Status, _window: window::Id) -> Op
         Key::Character("q") => Some(Message::Close),
         _ => None,
     }
-}
-
-/// Fundo sólido de uma cor (usado no divisor).
-fn container_fill(color: iced::Color) -> impl Fn(&Theme) -> container::Style {
-    move |_: &Theme| container::Style { background: Some(color.into()), ..container::Style::default() }
 }
 
 /// Primeira letra em maiúscula, o resto como está.

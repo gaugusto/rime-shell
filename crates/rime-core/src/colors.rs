@@ -112,9 +112,9 @@ impl Locations {
 }
 
 /// Monta o `Conf` das três camadas (sem resolver as referências entre nomes).
-fn layered(loc: &Locations, diag: &mut Diagnostics) -> Conf {
+fn layered(loc: &Locations, diag: &mut Diagnostics, create: bool) -> Conf {
     // Temas embutidos que faltam viram arquivos editáveis (existentes não mudam).
-    if let Some(dir) = &loc.themes_dir {
+    if let Some(dir) = loc.themes_dir.as_ref().filter(|_| create) {
         for (name, text) in theme::BUILTIN_THEMES {
             paths::write_default(&dir.join(format!("{name}.conf")), text);
         }
@@ -146,7 +146,9 @@ fn layered(loc: &Locations, diag: &mut Diagnostics) -> Conf {
         match fs::read_to_string(path) {
             Ok(text) => conf.merge(Conf::parse(&text, &path.display().to_string(), diag)),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                paths::write_default(path, COLORS_CONF_TEMPLATE);
+                if create {
+                    paths::write_default(path, COLORS_CONF_TEMPLATE);
+                }
             }
             Err(e) => diag.warn(format!("{}: {e}", path.display())),
         }
@@ -174,10 +176,15 @@ impl Palette {
     /// Na primeira execução grava os temas embutidos que faltam em `themes/` e o
     /// `colors.conf` comentado. Arquivos existentes nunca são sobrescritos.
     pub fn load(diag: &mut Diagnostics) -> Self {
-        let conf = layered(&Locations::user(), diag);
-        Self::from_conf(&conf, diag)
+        Self::load_with(diag, true)
     }
 
+    /// Como [`Palette::load`], mas sem gravar nada quando `create` é `false` (recarga em
+    /// execução: só lê o que existe e usa o embutido no resto).
+    pub(crate) fn load_with(diag: &mut Diagnostics, create: bool) -> Self {
+        let conf = layered(&Locations::user(), diag, create);
+        Self::from_conf(&conf, diag)
+    }
 
     pub fn from_conf(conf: &Conf, diag: &mut Diagnostics) -> Self {
         let mut colors = HashMap::new();
@@ -240,8 +247,31 @@ impl Palette {
 
     /// Nome de cor vindo do `.conf` de um programa. Só aceita nomes da paleta (ou
     /// `transparent`), para as cores continuarem num único arquivo.
+    ///
+    /// Opacidade: `surface 85%` (espaço entre o nome e a porcentagem, 0 a 100) multiplica o alfa
+    /// da cor. `transparent` não aceita porcentagem.
     pub fn resolve(&self, name: &str) -> Result<Color, String> {
         let n = name.trim().to_ascii_lowercase();
+        let (base, percent) = match n.rsplit_once(char::is_whitespace) {
+            Some((base, p)) if p.ends_with('%') => (base.trim_end(), Some(p)),
+            _ => (n.as_str(), None),
+        };
+        if let Some(p) = percent {
+            let pct = p
+                .trim_end_matches('%')
+                .parse::<f32>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("porcentagem inválida: {p} (use 0% a 100%)"))?;
+            if !(0.0..=100.0).contains(&pct) {
+                return Err(format!("opacidade fora de 0% a 100%: {p}"));
+            }
+            if base == "transparent" || base == "none" {
+                return Err("transparent não aceita porcentagem".into());
+            }
+            let color = self.resolve(base)?;
+            return Ok(color.with_alpha(color.a * pct / 100.0));
+        }
         if n == "transparent" || n == "none" {
             return Ok(Color::TRANSPARENT);
         }
@@ -322,7 +352,7 @@ mod tests {
             fs::write(dir.join("colors.conf"), c).unwrap();
         }
         let mut d = Diagnostics::new("teste");
-        let conf = layered(&loc, &mut d);
+        let conf = layered(&loc, &mut d, true);
         (Palette::from_conf(&conf, &mut d), d)
     }
 
@@ -385,6 +415,45 @@ mod tests {
                 assert!(p.get(n).is_some(), "{name} sem a cor {n}");
             }
         }
+    }
+
+    #[test]
+    fn opacidade_multiplica_o_alfa() {
+        let (p, _) = palette("");
+        let base = p.resolve("background").unwrap();
+        assert_eq!(p.resolve("background 85%").unwrap(), base.with_alpha(0.85));
+        assert_eq!(p.resolve("background\t50%").unwrap().a, 0.5);
+        assert_eq!(p.resolve("background 0%").unwrap().a, 0.0);
+        assert_eq!(p.resolve("background 100%").unwrap(), base);
+        assert_eq!(p.resolve("  Background 85%  ").unwrap(), base.with_alpha(0.85));
+    }
+
+    #[test]
+    fn opacidade_fora_da_faixa_e_transparent_sao_erro() {
+        let (p, _) = palette("");
+        assert!(p.resolve("background 101%").unwrap_err().contains("fora de 0% a 100%"));
+        assert!(p.resolve("background -5%").is_err());
+        assert!(p.resolve("background abc%").is_err());
+        assert!(p.resolve("transparent 50%").unwrap_err().contains("não aceita porcentagem"));
+        assert!(p.resolve("#ffffff 50%").is_err(), "literal continua proibido, também com porcentagem");
+        assert!(p.resolve("inexistente 50%").is_err());
+        assert_eq!(p.resolve("transparent").unwrap(), Color::TRANSPARENT);
+    }
+
+    #[test]
+    fn sem_gravar_nada_quando_create_e_falso() {
+        let dir = tmpdir("sem-gravar");
+        let loc = Locations {
+            themes_dir: Some(dir.join("themes")),
+            state: Some(dir.join("state").join("theme")),
+            colors: Some(dir.join("colors.conf")),
+        };
+        let mut d = Diagnostics::new("teste");
+        let conf = layered(&loc, &mut d, false);
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(Palette::from_conf(&conf, &mut d).get("background"), Some(STORM_BG));
+        assert!(!dir.join("themes").exists(), "nenhum tema gravado");
+        assert!(!dir.join("colors.conf").exists(), "nenhum colors.conf criado");
     }
 
     #[test]

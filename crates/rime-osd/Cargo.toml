@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# watch: recarga ao vivo das cores (rime_core::watch::palette_changes).
+# watch: recarga ao vivo das cores (rime_core::watch::appearance_changes).
 rime-core = { workspace = true, features = ["iced", "watch", "niri"] }
 iced = { workspace = true }
 # Superfície layer-shell do OSD, criada ao mostrar e removida ao esconder.

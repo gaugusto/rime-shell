@@ -124,16 +124,36 @@ Limitações:
 ## Configuração
 
 `~/.config/rime-osd/rime-osd.conf` (o padrão está em [`rime-osd.conf`](rime-osd.conf);
-`rime-osd --print-default` mostra). Cores só pelo nome da paleta; a mudança de tema e de
-`colors.conf` recarrega ao vivo.
+`rime-osd --print-default` mostra). O padrão reproduz o visual de sempre; cada chave está
+comentada no arquivo. Cores só pelo nome da paleta (`surface 85%` dá opacidade). Fundo e borda
+vazios (`background = ""`) são transparentes, não pretos.
+
+Ao salvar o `.conf`, o tema, as cores e o perfil, o daemon relê a aparência: se o OSD está na
+tela, ele é atualizado no lugar, na nova posição e tamanho (o tempo de exibição continua). Só
+muda de monitor (ao mudar `[general] monitor`) é que a superfície é recriada. Exigem reiniciar
+o rime-osd: **ligar** `[volume] show` (o observador do volume começa na partida) e mudar
+`[brightness] outputs` (os barramentos DDC/CI são abertos na partida). Desligar `[volume] show`
+vale na hora.
 
 | Seção | Chaves principais |
 |---|---|
-| `[general]` | `timeout` (1.5s), `position` (bottom, center, top), `margin` (96), `monitor` (focused ou um nome, como `DP-1`; vale para o OSD de volume) |
-| `[window]` | `width`, `padding`, `radius`, `border-width`, `background`, `border`, `foreground`, `font`, `font-size`, `font-weight`, `icon-size`, `spacing` |
-| `[bar]` | `height`, `radius`, `background` (trilho), `foreground` (preenchimento), `over-foreground` (acima de 100%) |
-| `[volume]` | `show`, `muted-foreground` |
+| `[general]` | `timeout` (1.5s), `position` (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`, `bottom-right`), `margin` (96; 1 valor ou 2: vertical horizontal; `center` ignora), `monitor` (focused ou um nome, como `DP-1`; vale para o OSD de volume) |
+| `[window]` | `orientation` (`horizontal` ou `vertical`), `width`, `height` (0 = a do conteúdo), `padding` e `radius` (1, 2 ou 4 valores), `border-width`, `background`, `border`, `foreground`, `icon-color`, `text-color`, `font`, `font-size`, `font-weight`, `icon-size`, `spacing`, `show-icon`, `show-bar`, `show-text`, `text-width` (largura reservada à porcentagem), `text-format` (`{value}` é o número), `shadow`, `shadow-blur`, `shadow-offset` |
+| `[bar]` | `height`, `radius`, `fill-radius` (só contínua), `background` (trilho), `foreground` (preenchimento), `over-foreground` (acima de 100%), `border-width`, `border`, `segments` (0 = contínua; N = N blocos iguais, todos desenhados), `segment-spacing` |
+| `[volume]` | `show`, `muted-foreground` (ícone, barra e texto no mudo), `muted-text` (texto no mudo, `mudo`) |
 | `[brightness]` | `show`, `step` (1–50), `outputs` (`all`, `none` ou `DP-1, DP-2`) |
+
+Barra segmentada: os N blocos ficam sempre na tela, acesos ou apagados, com o mesmo espaçamento e os
+mesmos cantos. O nível arredonda para o bloco inteiro mais próximo; qualquer valor acima de 0 acende
+pelo menos um bloco. Na vertical os blocos acendem de baixo para cima.
+
+Posições: as nove combinações de canto, meio da borda e centro. Em `center` a janela fica no
+meio da tela, sem borda presa. A vertical põe o ícone em cima, a barra de pé (cresce de baixo) e
+a porcentagem embaixo; sem `height`, ela tem 200 px de altura.
+
+A sombra (`shadow`) faz a superfície ficar maior que a janela pela folga da sombra, e a margem
+desconta essa folga: a janela fica no mesmo lugar, com ou sem sombra. O OSD não recebe cliques,
+então a sombra não interfere no que está embaixo.
 
 `[brightness] outputs` é o conjunto de monitores que o brilho pode atingir: um alvo (foco, nome
 ou `--all`) só alcança as saídas listadas e casadas. `outputs = none` não toca em monitor
@@ -153,6 +173,7 @@ cargo run -p rime-osd -- --check-config
 
 Os testes cobrem os pacotes DDC (checksum, resposta, porcentagem e valor bruto), o casamento
 de EDIDs, a seleção de saídas, a escolha do alvo (foco, nome, todos), o passo por monitor e o valor mostrado, a decisão de mostrar o OSD do volume e as
-opções de linha de comando. A escrita com falhas (repetição com reabertura, falha total, falha
+opções de linha de comando, e a configuração (posições e margens, a folga da sombra, a vertical e a
+barra segmentada, as chaves novas, o padrão sem avisos e os valores inválidos). A escrita com falhas (repetição com reabertura, falha total, falha
 de uma saída sem afetar a outra, reabertura que falha, coalescência dos alvos e a reversão no
 daemon só quando o alvo ainda é o atual) roda com um barramento falso, sem `/dev/i2c-*`.

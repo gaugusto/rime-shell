@@ -155,6 +155,12 @@ impl Conf {
     }
 
     fn set(&mut self, section: &str, key: String, value: String, origin: Origin) {
+        self.set_entry(section, Entry { key, value, origin, previous: None });
+    }
+
+    /// Põe `entry` na seção. Se a chave já existir, o valor antigo vai para o fim da cadeia de
+    /// `previous` da nova entrada (assim o valor de uma camada anterior sempre sobra como fallback).
+    fn set_entry(&mut self, section: &str, entry: Entry) {
         let idx = match self.sections.iter().position(|s| s.name == section) {
             Some(i) => i,
             None => {
@@ -163,23 +169,37 @@ impl Conf {
             }
         };
         let entries = &mut self.sections[idx].entries;
-        match entries.iter_mut().find(|e| e.key == key) {
-            Some(e) => {
-                let old = std::mem::replace(e, Entry { key, value, origin, previous: None });
-                e.previous = Some(Box::new(old));
+        match entries.iter_mut().find(|e| e.key == entry.key) {
+            Some(slot) => {
+                let old = std::mem::replace(slot, entry);
+                push_tail(slot, old);
             }
-            None => entries.push(Entry { key, value, origin, previous: None }),
+            None => entries.push(entry),
         }
     }
 
-    /// Aplica `other` por cima deste.
+    /// Aplica `other` por cima deste. As cadeias de valores anteriores de `other` (por exemplo,
+    /// várias linhas da mesma chave num perfil) são mantidas, e o valor deste vira o último da cadeia.
     pub fn merge(&mut self, other: Conf) {
         for section in other.sections {
             for e in section.entries {
-                self.set(&section.name, e.key, e.value, e.origin);
+                self.set_entry(&section.name, e);
             }
-            // (camadas anteriores de `other` não são preservadas: ele vem de um único arquivo)
         }
+    }
+
+    /// Novo `Conf` só com as entradas que `f` aceita. `f` recebe a seção e a entrada e devolve o
+    /// nome da seção no resultado (`None` descarta a entrada). Origens (`arquivo:linha`) são mantidas.
+    pub fn filter_map_entries(&self, mut f: impl FnMut(&str, &Entry) -> Option<String>) -> Conf {
+        let mut out = Conf::default();
+        for section in &self.sections {
+            for e in &section.entries {
+                if let Some(name) = f(&section.name, e) {
+                    out.set(&name, e.key.clone(), e.value.clone(), e.origin.clone());
+                }
+            }
+        }
+        out
     }
 
     pub fn sections(&self) -> &[Section] {
@@ -248,6 +268,14 @@ impl Conf {
                 }
             }
         }
+    }
+}
+
+/// Anexa `old` no fim da cadeia de `previous` de `e`.
+fn push_tail(e: &mut Entry, old: Entry) {
+    match e.previous.as_mut() {
+        Some(prev) => push_tail(prev, old),
+        None => e.previous = Some(Box::new(old)),
     }
 }
 

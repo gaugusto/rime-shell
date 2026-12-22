@@ -66,7 +66,7 @@ impl Cpu {
     pub fn view<'a>(&'a self, ctx: &Context<'a>) -> Element<'a, Message> {
         let percent = self.usage.map_or_else(|| "--".to_string(), |u| u.to_string());
         let label = usage::fill(&self.look.format, &[("usage", percent)]);
-        let color = self.look.color_for(self.common.foreground, self.usage);
+        let color = self.look.color_for(ctx.foreground, self.usage);
         self.look.view(&self.icon, &label, color, &self.common, ctx.font, Message::Launch)
     }
 

@@ -22,6 +22,7 @@ OPÇÕES:
 
 TECLAS:
     ←/→, Tab/Shift+Tab        Muda o botão selecionado
+    ↑/↓                       Sobe e desce (na coluna e na grade; na linha não faz nada)
     Enter, espaço             Ativa o botão selecionado
     letra do botão            Ativa o botão (l sair, s suspender, r reiniciar, d desligar)
     Esc                       Fecha (um clique fora dos botões também fecha)

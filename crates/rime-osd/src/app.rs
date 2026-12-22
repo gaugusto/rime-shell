@@ -4,19 +4,24 @@
 //! Uma mudança enquanto o OSD está na tela só troca o conteúdo; cada mudança reinicia o tempo
 //! de exibição (`timeout`). O tempo é uma tarefa com geração: a tarefa antiga, quando acaba,
 //! vê que não é mais a atual e não esconde nada.
+//!
+//! Sombra: a superfície é maior que a janela pela folga da sombra, e a margem desconta essa folga.
+//! Assim a janela fica na posição de sempre e a sombra cabe na superfície. O OSD não recebe cliques.
 
+use std::path::PathBuf;
 use std::sync::mpsc::Sender;
+
 use iced::alignment::Horizontal;
 use iced::futures::channel::mpsc::unbounded;
 use iced::futures::{stream, Stream, StreamExt};
-use iced::widget::{container, row, svg, text, Space};
-use iced::{Alignment, Border, Color, Element, Length, Subscription, Task};
+use iced::widget::{column, container, row, svg, text, Space};
+use iced::{Alignment, Border, Color, Element, Length, Padding, Shadow, Subscription, Task};
 use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::to_layer_message;
-use rime_core::{Conf, Diagnostics, Palette};
+use rime_core::value::{Corners, Sides};
 
 use crate::brightness::{self, Level, Target, Targets};
-use crate::config::{Outputs, Position, Settings};
+use crate::config::{surface_margins, Orientation, Outputs, Settings};
 use crate::dbus::{self, Command};
 use crate::icons::Icons;
 use crate::monitors;
@@ -27,6 +32,10 @@ use crate::PROGRAM;
 const VIRTUAL_BRIGHTNESS: u32 = 50;
 /// Nome da saída simulada (sem DDC/CI).
 const VIRTUAL_OUTPUT: &str = "simulado";
+/// Altura de linha do texto (padrão do iced).
+const LINE_HEIGHT: f32 = 1.3;
+/// Altura do OSD vertical sem `height` (o conteúdo não tem altura natural para a barra de pé).
+const VERTICAL_HEIGHT: f32 = 200.0;
 
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
@@ -37,8 +46,8 @@ pub enum Message {
     Dbus(dbus::Event),
     /// O tempo de exibição da geração indicada acabou.
     Expire(u64),
-    /// O tema ou o `colors.conf` mudou: reconverte as cores.
-    PaletteChanged,
+    /// O tema, o `colors.conf`, o perfil ou o `.conf` mudou: relê a aparência.
+    AppearanceChanged,
 }
 
 /// Eventos das threads de fundo.
@@ -49,7 +58,7 @@ pub enum Source {
 }
 
 /// O que o fluxo de fundo precisa saber; é o dado do `Subscription::run_with`, então tem de
-/// ser `Hash`.
+/// ser `Hash`. Fixo desde a partida (veja `App::plan`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Plan {
     pub volume: bool,
@@ -67,13 +76,17 @@ enum Shown {
 
 pub struct App {
     settings: Settings,
-    /// Configuração lida na inicialização, para reconverter as cores ao trocar de tema.
-    conf: Conf,
+    /// `.conf` do programa (para observar mudanças) e o de `--config` (para recarregar).
+    conf_path: Option<PathBuf>,
+    custom: Option<PathBuf>,
     icons: Icons,
     /// Último estado do sink padrão (para saber se o volume mudou de fato).
     volume_last: Option<volume::Sink>,
     /// Brilho de cada saída; vazio = ainda não lido (ou nenhum monitor respondeu).
     levels: Vec<Level>,
+    /// O que o fluxo de fundo monitora, fixado na partida: `[volume] show` e `[brightness] outputs`
+    /// só valem após reiniciar (trocar o fluxo com o daemon rodando duplicaria o trabalhador de DDC/CI).
+    plan: Plan,
     /// Canal para o trabalhador de brilho (`None` sem monitores DDC/CI).
     brightness_tx: Option<Sender<Targets>>,
     shown: Option<Shown>,
@@ -83,11 +96,13 @@ pub struct App {
     surface_output: Option<String>,
     /// O aviso de "foco sem monitor casado" já foi para o log.
     fallback_warned: bool,
+    /// Avisos já impressos (a recarga só imprime os novos).
+    warned: std::collections::HashSet<String>,
     generation: u64,
 }
 
 impl App {
-    pub fn new(settings: Settings, conf: Conf) -> Self {
+    pub fn new(settings: Settings, custom: Option<PathBuf>, conf_path: Option<PathBuf>) -> Self {
         // Sem DDC/CI o brilho é só simulado, a partir de um valor fixo.
         let levels = match settings.brightness.outputs {
             Outputs::None => vec![Level { output: VIRTUAL_OUTPUT.into(), percent: VIRTUAL_BRIGHTNESS }],
@@ -95,8 +110,10 @@ impl App {
         };
         dbus::set_brightness_state(&levels);
         Self {
+            plan: Self::plan(&settings),
             settings,
-            conf,
+            conf_path,
+            custom,
             icons: Icons::new(),
             volume_last: None,
             levels,
@@ -105,6 +122,7 @@ impl App {
             surface: None,
             surface_output: None,
             fallback_warned: false,
+            warned: std::collections::HashSet::new(),
             generation: 0,
         }
     }
@@ -120,9 +138,9 @@ impl App {
 
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
-            Subscription::run_with(Self::plan(&self.settings), source).map(Message::Source),
+            Subscription::run_with(self.plan.clone(), source).map(Message::Source),
             Subscription::run(dbus::service).map(Message::Dbus),
-            Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged),
+            Subscription::run_with(self.conf_path.clone(), appearance).map(|()| Message::AppearanceChanged),
         ])
     }
 
@@ -185,16 +203,47 @@ impl App {
                     None => Task::none(),
                 }
             }
-            Message::PaletteChanged => {
-                let mut diag = Diagnostics::new(PROGRAM);
-                let palette = Palette::load(&mut diag);
-                self.settings = Settings::from_conf(&self.conf, &palette, &mut diag);
-                diag.flush();
-                Task::none()
-            }
+            Message::AppearanceChanged => self.reload(),
             // Mensagens da própria biblioteca de superfícies (criar e remover).
             _ => Task::none(),
         }
+    }
+
+    /// Relê o `.conf`, o perfil e as cores. Se o OSD está na tela, recria a superfície com a
+    /// aparência nova (o tempo de exibição continua). Com o `.conf` ilegível no meio de uma
+    /// gravação, mantém o que está. `[volume] show` (só desligar, na hora) e os demais ajustes
+    /// valem já; ligar o volume ou mudar `outputs` exige reiniciar (`plan`).
+    fn reload(&mut self) -> Task<Message> {
+        if let Some(path) = &self.conf_path
+            && path.exists()
+            && std::fs::read_to_string(path).is_err()
+        {
+            return Task::none();
+        }
+        let mut loaded = rime_core::reload(PROGRAM, crate::DEFAULT_CONF, self.custom.as_deref());
+        let settings = Settings::from_conf(&loaded.conf, &loaded.palette, &mut loaded.diagnostics);
+        for m in loaded.diagnostics.messages() {
+            if self.warned.insert(m.clone()) {
+                eprintln!("{PROGRAM}: {m}");
+            }
+        }
+        // Mudou a saída configurada: a superfície tem de ir para outro monitor, então é recriada.
+        // Senão, ela muda de tamanho, de âncora e de margem no lugar (criar uma superfície nova logo
+        // depois de destruir a antiga demora até o compositor configurá-la).
+        let moved = settings.monitor != self.settings.monitor;
+        self.settings = settings;
+        let Some(id) = self.surface else { return Task::none() };
+        if moved {
+            self.surface = None;
+            let place = self.surface_output.clone();
+            return Task::batch([Task::done(Message::RemoveWindow(id)), self.create_surface(place)]);
+        }
+        let (anchor, margin) = self.placement();
+        Task::batch([
+            Task::done(Message::SizeChange { id, size: self.size() }),
+            Task::done(Message::AnchorChange { id, anchor }),
+            Task::done(Message::MarginChange { id, margin }),
+        ])
     }
 
     /// Passo no brilho nas saídas do alvo, cada uma sobre o próprio valor. Sem leitura, não há
@@ -243,9 +292,11 @@ impl App {
             return Task::none();
         }
         let focused = rime_core::niri::focused_output();
-        let place = brightness::place(&self.levels, target, focused.as_deref());
+        // A saída simulada (`outputs = none`) não existe no niri: o OSD vai para o monitor padrão.
+        let place = brightness::place(&self.levels, target, focused.as_deref()).filter(|name| name != VIRTUAL_OUTPUT);
         let value = brightness::reading(&self.levels, target, focused.as_deref()).unwrap_or(0);
-        self.show(Shown::Brightness { output: place.clone().unwrap_or_default(), percent: value }, place)
+        let output = brightness::place(&self.levels, target, focused.as_deref()).unwrap_or_default();
+        self.show(Shown::Brightness { output, percent: value }, place)
     }
 
     /// Mostra `shown` numa superfície na saída `place` (`None` = a padrão: a do `.conf` ou a
@@ -268,6 +319,13 @@ impl App {
         if let Some(old) = self.surface.take() {
             tasks.push(Task::done(Message::RemoveWindow(old)));
         }
+        tasks.push(self.create_surface(place));
+        tasks.push(timer);
+        Task::batch(tasks)
+    }
+
+    /// Cria a superfície do OSD na saída `place` com o tamanho e a posição da configuração atual.
+    fn create_surface(&mut self, place: Option<String>) -> Task<Message> {
         let id = IcedId::unique();
         self.surface = Some(id);
         self.surface_output = place.clone();
@@ -285,28 +343,64 @@ impl App {
             events_transparent: true,
             namespace: Some(PROGRAM.to_string()),
         };
-        tasks.push(Task::done(Message::NewLayerShell { settings, id }));
-        tasks.push(timer);
-        Task::batch(tasks)
+        Task::done(Message::NewLayerShell { settings, id })
     }
 
-    /// Tamanho da superfície: a largura configurada e a altura do conteúdo mais o padding.
+    /// Folga da sombra da janela (zero sem sombra).
+    fn extent(&self) -> Sides {
+        self.settings.window.shadow.map(|sh| sh.extent()).unwrap_or_default()
+    }
+
+    /// Altura do conteúdo (sem a folga da sombra), se `height` não fixa a janela: a maior entre o
+    /// ícone, o texto e a barra, mais o padding e a borda. Na vertical, sem `height`, é `VERTICAL_HEIGHT`.
+    fn content_height(&self) -> f32 {
+        let w = &self.settings.window;
+        if w.height > 0.0 {
+            return w.height;
+        }
+        if w.orientation == Orientation::Vertical {
+            return VERTICAL_HEIGHT;
+        }
+        let mut content: f32 = 0.0;
+        if w.show_icon {
+            content = content.max(w.icon_size);
+        }
+        if w.show_text {
+            content = content.max(w.font_size * LINE_HEIGHT);
+        }
+        if w.show_bar {
+            content = content.max(self.settings.bar.height);
+        }
+        content + w.padding.vertical() + 2.0 * w.border_width
+    }
+
+    /// Tamanho da superfície: a janela (largura e altura) mais a folga da sombra.
     fn size(&self) -> (u32, u32) {
         let w = &self.settings.window;
-        let content = w.icon_size.max(w.font_size * LINE_HEIGHT);
-        let height = content + 2.0 * (w.padding + w.border_width);
-        (w.width.round() as u32, height.ceil() as u32)
+        let e = self.extent();
+        let width = w.width + e.horizontal();
+        let height = self.content_height() + e.vertical();
+        (width.round() as u32, height.round() as u32)
     }
 
     /// Âncora e margens (topo, direita, baixo, esquerda) para a posição configurada.
     fn placement(&self) -> (Anchor, (i32, i32, i32, i32)) {
-        let m = self.settings.margin.round() as i32;
-        match self.settings.position {
-            Position::Top => (Anchor::Top, (m, 0, 0, 0)),
-            Position::Bottom => (Anchor::Bottom, (0, 0, m, 0)),
-            // Sem âncora vertical, o compositor centraliza na tela.
-            Position::Center => (Anchor::empty(), (0, 0, 0, 0)),
+        let edges = crate::config::edges(self.settings.position);
+        let mut anchor = Anchor::empty();
+        if edges.top {
+            anchor |= Anchor::Top;
         }
+        if edges.bottom {
+            anchor |= Anchor::Bottom;
+        }
+        if edges.left {
+            anchor |= Anchor::Left;
+        }
+        if edges.right {
+            anchor |= Anchor::Right;
+        }
+        let [t, r, b, l] = surface_margins(edges, self.settings.margin, self.extent());
+        (anchor, (t, r, b, l))
     }
 
     /// Saída onde aparece: a pedida (o monitor que mudou), senão a do `.conf` (`monitor`), senão
@@ -324,85 +418,164 @@ impl App {
             return Space::new().into();
         };
         let s = &self.settings;
+        let w = &s.window;
         let (handle, percent, muted, label) = match shown {
             Shown::Volume { percent, muted } => {
                 let icon = volume::icon_for(percent, muted);
-                let label = if muted { "mudo".to_string() } else { format!("{percent}%") };
+                let label = if muted { s.volume.muted_text.clone() } else { w.text_format.replace("{value}", &percent.to_string()) };
                 (self.icons.volume(icon), percent, muted, label)
             }
-            Shown::Brightness { percent, .. } => (self.icons.sun(), percent, false, format!("{percent}%")),
+            Shown::Brightness { percent, .. } => {
+                (self.icons.sun(), percent, false, w.text_format.replace("{value}", &percent.to_string()))
+            }
         };
-        let color = if muted { s.volume.muted } else { s.window.foreground };
+        let color = if muted { s.volume.muted } else { w.icon_color.unwrap_or(w.foreground) };
+        let text_color = if muted { s.volume.muted } else { w.text_color.unwrap_or(w.foreground) };
         let symbol = svg(handle.clone())
-            .width(s.window.icon_size)
-            .height(s.window.icon_size)
+            .width(w.icon_size)
+            .height(w.icon_size)
             .style(move |_, _| svg::Style { color: Some(color) });
-        let label = text(label)
-            .size(s.window.font_size)
-            .font(s.window.font)
-            .color(color)
-            .width(Length::Fixed(s.window.font_size * LABEL_EMS))
-            .align_x(Horizontal::Right);
-        let content = row![symbol, track(s, percent, muted), label]
-            .spacing(s.window.spacing)
-            .align_y(Alignment::Center);
+        let vertical = w.orientation == Orientation::Vertical;
+        let text_label = text(label)
+            .size(w.font_size)
+            .font(w.font)
+            .color(text_color)
+            .width(Length::Fixed(w.text_width))
+            .align_x(if vertical { Horizontal::Center } else { Horizontal::Right });
+        let mut parts: Vec<Element<'_, Message>> = Vec::new();
+        if w.show_icon {
+            parts.push(symbol.into());
+        }
+        if w.show_bar {
+            parts.push(track(s, percent, muted, vertical));
+        }
+        if w.show_text {
+            parts.push(text_label.into());
+        }
+        let content: Element<'_, Message> = if vertical {
+            column(parts).spacing(w.spacing).align_x(Alignment::Center).width(Length::Fill).height(Length::Fill).into()
+        } else {
+            row(parts).spacing(w.spacing).align_y(Alignment::Center).width(Length::Fill).height(Length::Fill).into()
+        };
 
-        let (bg, edge, radius, width) = (s.window.background, s.window.border, s.window.radius, s.window.border_width);
-        container(content)
-            .padding(s.window.padding)
+        let (bg, edge, width) = (w.background, w.border, w.border_width);
+        let radius: Corners = w.radius;
+        let shadow: Shadow = w.shadow.map(Shadow::from).unwrap_or_default();
+        let padding: Padding = Padding::from(w.padding);
+        let window = container(content)
+            .padding(padding)
             .width(Length::Fill)
             .height(Length::Fill)
             .align_y(Alignment::Center)
             .style(move |_| container::Style {
                 background: Some(bg.into()),
                 border: Border { color: edge, width, radius: radius.into() },
+                shadow,
                 ..Default::default()
-            })
-            .into()
+            });
+        // A folga da sombra fica fora da janela: a superfície é maior que ela.
+        container(window).padding(Padding::from(self.extent())).width(Length::Fill).height(Length::Fill).into()
     }
 }
 
-/// Altura de linha do texto (padrão do iced).
-const LINE_HEIGHT: f32 = 1.3;
-/// Largura reservada para a porcentagem, em múltiplos do tamanho da fonte ("150%" cabe).
-const LABEL_EMS: f32 = 3.2;
-
-/// Barra de nível: preenchida até o percentual (até 100); acima de 100 fica cheia, na cor
-/// `over-foreground`. Mudo usa a cor do mudo.
-fn track<'a>(s: &Settings, percent: u32, muted: bool) -> Element<'a, Message> {
-    let level = percent.min(100) as u16;
+/// Barra de nível. Contínua: preenchida até o percentual (até 100); acima de 100 fica cheia, na
+/// cor `over-foreground`. Segmentada (`segments` > 0): N blocos iguais, todos desenhados (acesos
+/// ou apagados), com o mesmo espaçamento e os mesmos cantos; o nível arredonda para o bloco inteiro
+/// mais próximo, e um valor acima de 0 acende pelo menos um bloco. Mudo usa a cor do mudo. Na
+/// vertical a barra fica de pé (cresce de baixo).
+fn track<'a>(s: &'a Settings, percent: u32, muted: bool, vertical: bool) -> Element<'a, Message> {
+    let bar = &s.bar;
     let fill: Color = if muted {
         s.volume.muted
     } else if percent > 100 {
-        s.bar.over
+        bar.over
     } else {
-        s.bar.fill
+        bar.fill
     };
-    let radius = s.bar.radius;
-    let mut bar = row![].height(Length::Fill);
-    if level > 0 {
-        bar = bar.push(
+    let (width, height) = if vertical {
+        (Length::Fixed(bar.height), Length::Fill)
+    } else {
+        (Length::Fill, Length::Fixed(bar.height))
+    };
+    let border = bar.border.unwrap_or(Color::TRANSPARENT);
+    let border_width = if bar.border.is_some() { bar.border_width } else { 0.0 };
+    let radius: Corners = bar.radius;
+
+    if bar.segments > 0 {
+        let n = bar.segments;
+        let lit = if percent == 0 {
+            0
+        } else {
+            ((percent.min(100) as f32 * n as f32 / 100.0).round() as usize).clamp(1, n)
+        };
+        let block = |on: bool| {
+            let color = if on { fill } else { bar.background };
             container(Space::new())
-                .width(Length::FillPortion(level))
+                .width(Length::Fill)
                 .height(Length::Fill)
                 .style(move |_| container::Style {
-                    background: Some(fill.into()),
-                    border: Border { radius: radius.into(), ..Default::default() },
+                    background: Some(color.into()),
+                    border: Border { color: border, width: border_width, radius: radius.into() },
                     ..Default::default()
-                }),
-        );
+                })
+        };
+        // Na vertical os blocos acendem de baixo para cima (o índice 0 é o de cima).
+        let blocks: Vec<Element<'a, Message>> = (0..n)
+            .map(|i| block(if vertical { n - 1 - i < lit } else { i < lit }).into())
+            .collect();
+        let stack: Element<'a, Message> = if vertical {
+            column(blocks).spacing(bar.segment_spacing).width(Length::Fill).height(Length::Fill).into()
+        } else {
+            row(blocks).spacing(bar.segment_spacing).width(Length::Fill).height(Length::Fill).into()
+        };
+        return container(stack).width(width).height(height).into();
     }
-    if level < 100 {
-        bar = bar.push(Space::new().width(Length::FillPortion(100 - level)).height(Length::Fill));
-    }
-    let track_bg = s.bar.background;
-    container(bar)
-        .width(Length::Fill)
-        .height(Length::Fixed(s.bar.height))
+
+    // Contínua: o preenchimento e o resto; na vertical, o preenchimento fica embaixo.
+    let level = percent.min(100) as u16;
+    let fill_radius = bar.fill_radius;
+    let fill_block = |portion: u16| {
+        container(Space::new())
+            .width(if vertical { Length::Fill } else { Length::FillPortion(portion) })
+            .height(if vertical { Length::FillPortion(portion) } else { Length::Fill })
+            .style(move |_| container::Style {
+                background: Some(fill.into()),
+                border: Border { radius: fill_radius.into(), ..Default::default() },
+                ..Default::default()
+            })
+    };
+    let rest = |portion: u16| {
+        Space::new()
+            .width(if vertical { Length::Fill } else { Length::FillPortion(portion) })
+            .height(if vertical { Length::FillPortion(portion) } else { Length::Fill })
+    };
+    let body: Element<'a, Message> = if vertical {
+        let mut col = column![].width(Length::Fill).height(Length::Fill);
+        if level < 100 {
+            col = col.push(rest((100 - level).max(1)));
+        }
+        if level > 0 {
+            col = col.push(fill_block(level.max(1)));
+        }
+        col.into()
+    } else {
+        let mut line = row![].height(Length::Fill);
+        if level > 0 {
+            line = line.push(fill_block(level.max(1)));
+        }
+        if level < 100 {
+            line = line.push(rest((100 - level).max(1)));
+        }
+        line.into()
+    };
+    let track_bg = bar.background;
+    container(body)
+        .width(width)
+        .height(height)
         .clip(true)
         .style(move |_| container::Style {
             background: Some(track_bg.into()),
-            border: Border { radius: radius.into(), ..Default::default() },
+            border: Border { color: border, width: border_width, radius: radius.into() },
             ..Default::default()
         })
         .into()
@@ -432,4 +605,9 @@ fn source(plan: &Plan) -> impl Stream<Item = Source> + use<> {
         brightness::start(selected, br_tx);
     }
     stream::select(vol_rx.map(Source::Volume), br_rx.map(Source::Brightness))
+}
+
+/// Fluxo da aparência: relê ao mudar o tema, as cores, o perfil ou o `.conf` dado.
+fn appearance(conf: &Option<PathBuf>) -> impl Stream<Item = ()> + use<> {
+    rime_core::watch::appearance_changes(conf.clone())
 }

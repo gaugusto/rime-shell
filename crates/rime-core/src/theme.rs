@@ -11,10 +11,9 @@
 //! Para trocar o tema, use [`set_theme`]. Os programas que ficam de pé recarregam as cores
 //! sozinhos quando o estado ou a pasta mudam (feature `watch`, veja [`crate::watch`]).
 
-use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
+use crate::named::{self, Set};
 use crate::paths;
 
 /// Tema usado quando não há seleção (ou quando o selecionado não existe).
@@ -29,89 +28,60 @@ pub const BUILTIN_THEMES: &[(&str, &str)] = &[
     ("tokyonight-storm", include_str!("../../../config/themes/tokyonight-storm.conf")),
 ];
 
+/// Como os temas são listados, lidos e gravados (o código comum está em [`crate::named`]).
+const SET: Set = Set { noun: "tema", default: DEFAULT_THEME, builtins: BUILTIN_THEMES };
+
 /// Texto de um tema embutido, se existir.
 pub fn builtin(name: &str) -> Option<&'static str> {
-    BUILTIN_THEMES.iter().find(|(n, _)| *n == name).map(|(_, text)| *text)
+    named::builtin(&SET, name)
 }
 
 /// Nome de tema válido: minúsculas, dígitos, `-` e `_`; começa com letra ou dígito.
-/// Isso impede caminhos como `../algo` e nomes com espaço ou maiúsculas.
 pub fn is_valid_name(name: &str) -> bool {
-    let mut chars = name.chars();
-    let first_ok = chars.next().is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit());
-    first_ok
-        && name.len() <= 64
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+    named::is_valid_name(name)
 }
 
 /// Nomes dos temas disponíveis, ordenados: união dos embutidos e dos `NOME.conf` de `themes/`.
 pub fn list_themes() -> Vec<String> {
-    list_in(paths::themes_dir().as_deref())
+    named::list_in(&SET, paths::themes_dir().as_deref())
 }
 
 /// Nome do tema selecionado (sem verificar se existe). Sem seleção, vale [`DEFAULT_THEME`].
 pub fn current_theme() -> String {
-    read_selected(paths::theme_state().as_deref()).unwrap_or_else(|| DEFAULT_THEME.to_string())
+    named::current_in(&SET, paths::theme_state().as_deref())
 }
 
 /// Seleciona o tema `name` (sem `.conf`). Erro se o nome for inválido ou o tema não existir.
 /// A gravação é atômica (arquivo temporário + rename) e cria a pasta de estado se faltar.
 pub fn set_theme(name: &str) -> Result<(), String> {
-    set_in(paths::themes_dir().as_deref(), paths::theme_state().as_deref(), name)
+    named::set_in(&SET, paths::themes_dir().as_deref(), paths::theme_state().as_deref(), name)
 }
 
 /// Troca para o tema seguinte ao atual, na ordem de [`list_themes`], voltando ao primeiro depois
 /// do último. Se o atual não estiver na lista, vai para o primeiro. Devolve o nome escolhido.
 pub fn next_theme() -> Result<String, String> {
-    next_in(paths::themes_dir().as_deref(), paths::theme_state().as_deref())
+    named::next_in(&SET, paths::themes_dir().as_deref(), paths::theme_state().as_deref())
 }
 
+/// Lista de temas numa pasta dada (para os testes).
+#[cfg(test)]
 pub(crate) fn list_in(themes: Option<&Path>) -> Vec<String> {
-    let mut names: BTreeSet<String> = BUILTIN_THEMES.iter().map(|(n, _)| n.to_string()).collect();
-    if let Some(dir) = themes {
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let is_conf = path.extension().is_some_and(|e| e == "conf") && path.is_file();
-            if let Some(stem) = path.file_stem().and_then(|s| s.to_str()).filter(|s| is_conf && is_valid_name(s)) {
-                names.insert(stem.to_string());
-            }
-        }
-    }
-    names.into_iter().collect()
+    named::list_in(&SET, themes)
 }
 
 /// Lê o nome selecionado: primeira linha não vazia do arquivo de estado.
 pub(crate) fn read_selected(state: Option<&Path>) -> Option<String> {
-    let text = fs::read_to_string(state?).ok()?;
-    text.lines().map(str::trim).find(|l| !l.is_empty()).map(str::to_string)
+    named::read_selected(state)
 }
 
+#[cfg(test)]
 pub(crate) fn set_in(themes: Option<&Path>, state: Option<&Path>, name: &str) -> Result<(), String> {
-    let name = name.trim();
-    if !is_valid_name(name) {
-        return Err(format!("nome de tema inválido: {name} (use letras minúsculas, dígitos, - e _)"));
-    }
-    if !list_in(themes).iter().any(|n| n == name) {
-        return Err(format!("tema inexistente: {name}"));
-    }
-    let state = state.ok_or("não foi possível achar a pasta de estado (HOME não definido)")?;
-    if let Some(dir) = state.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    }
-    let tmp = state.with_extension("tmp");
-    fs::write(&tmp, format!("{name}\n")).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    fs::rename(&tmp, state).map_err(|e| format!("{}: {e}", state.display()))
+    named::set_in(&SET, themes, state, name)
 }
 
+#[cfg(test)]
 pub(crate) fn next_in(themes: Option<&Path>, state: Option<&Path>) -> Result<String, String> {
-    let names = list_in(themes);
-    let current = read_selected(state).unwrap_or_else(|| DEFAULT_THEME.to_string());
-    let next = match names.iter().position(|n| *n == current) {
-        Some(i) => names[(i + 1) % names.len()].clone(),
-        None => names.first().cloned().ok_or("nenhum tema disponível")?,
-    };
-    set_in(themes, state, &next)?;
-    Ok(next)
+    named::next_in(&SET, themes, state)
 }
 
 #[cfg(test)]
@@ -134,6 +104,7 @@ pub(crate) mod testutil {
 mod tests {
     use super::testutil::tmpdir;
     use super::*;
+    use std::fs;
 
     #[test]
     fn names() {

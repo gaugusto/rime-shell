@@ -7,6 +7,8 @@
 //!   referenciam cores pelo nome (`background = surface`). Veja [`theme`] e [`colors`].
 //! - Os valores padrão ficam embutidos no binário; o arquivo do usuário só precisa ter
 //!   o que muda. Na primeira execução, o arquivo padrão é criado como ponto de partida.
+//! - Por cima do `.conf` do usuário vale o perfil selecionado (`~/.config/rime-shell/profiles/`),
+//!   só com chaves de aparência. Veja [`profile`].
 //!
 //! Módulos opcionais (cada um atrás de uma feature, para o programa só puxar o que usa):
 //! `blur`, `watch`, `niri`, `instance` e os ligados à feature `iced` (`iced_ext`, `fontconfig`).
@@ -21,11 +23,13 @@ pub mod fontconfig;
 pub mod icons;
 #[cfg(feature = "iced")]
 pub mod iced_ext;
+mod named;
 #[cfg(feature = "instance")]
 pub mod instance;
 #[cfg(feature = "niri")]
 pub mod niri;
 pub mod paths;
+pub mod profile;
 pub mod reader;
 pub mod theme;
 pub mod value;
@@ -46,17 +50,35 @@ pub struct Loaded {
     pub diagnostics: Diagnostics,
 }
 
-/// Carrega `~/.config/<program>/<program>.conf` sobre `default_conf` e a paleta compartilhada.
-/// `custom` substitui o caminho do arquivo do programa (opção `--config`).
+/// Carrega `~/.config/<program>/<program>.conf` sobre `default_conf`, o perfil selecionado e a
+/// paleta compartilhada. `custom` substitui o caminho do arquivo do programa (opção `--config`).
+/// Grava os arquivos padrão que faltam (primeira execução).
 pub fn load(program: &str, default_conf: &str, custom: Option<&std::path::Path>) -> Loaded {
+    load_with(program, default_conf, custom, true)
+}
+
+/// Como [`load`], para recarregar com o programa já em execução: não grava nenhum arquivo (nem
+/// os temas, nem o `colors.conf`, nem o `.conf` do usuário ou os perfis embutidos). Use o
+/// `custom` que [`Startup::flag_conf`] devolve, para manter o `--config` da primeira carga.
+pub fn reload(program: &str, default_conf: &str, custom: Option<&std::path::Path>) -> Loaded {
+    load_with(program, default_conf, custom, false)
+}
+
+fn load_with(program: &str, default_conf: &str, custom: Option<&std::path::Path>, create: bool) -> Loaded {
     let mut diagnostics = Diagnostics::new(program);
-    let palette = Palette::load(&mut diagnostics);
-    let path = match custom {
+    let palette = colors::Palette::load_with(&mut diagnostics, create);
+    let path = conf_path(program, custom);
+    let mut conf = Conf::load_layered(default_conf, path.as_deref(), create && custom.is_none(), &mut diagnostics);
+    profile::apply(program, default_conf, &mut conf, create, &mut diagnostics);
+    Loaded { conf, palette, diagnostics }
+}
+
+/// Caminho efetivo do `.conf` de um programa: o de `--config`, ou `~/.config/<program>/<program>.conf`.
+pub fn conf_path(program: &str, custom: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    match custom {
         Some(p) => Some(p.to_path_buf()),
         None => paths::program_conf(program),
-    };
-    let conf = Conf::load_layered(default_conf, path.as_deref(), custom.is_none(), &mut diagnostics);
-    Loaded { conf, palette, diagnostics }
+    }
 }
 
 /// Resultado da inicialização comum (ver [`bootstrap`]).
@@ -70,6 +92,19 @@ pub struct Startup {
     /// Argumentos específicos do programa (as opções comuns já foram removidas).
     pub args: Vec<String>,
     pub check_config: bool,
+    /// Caminho efetivo do `.conf` do programa (o de `--config`, se veio dele; senão o de
+    /// `~/.config/<programa>/<programa>.conf`). Para observar mudanças e recarregar.
+    pub conf_path: Option<std::path::PathBuf>,
+    /// `true` se o caminho veio da opção `--config`.
+    pub conf_from_flag: bool,
+}
+
+impl Startup {
+    /// O `--config` dado na linha de comando (`None` se o padrão do programa foi usado). É o
+    /// argumento `custom` para [`reload`], para a recarga usar o mesmo arquivo.
+    pub fn flag_conf(&self) -> Option<&std::path::Path> {
+        if self.conf_from_flag { self.conf_path.as_deref() } else { None }
+    }
 }
 
 impl Startup {
@@ -113,6 +148,17 @@ pub fn bootstrap(
             return Err(ExitCode::from(2));
         }
     };
+    let conf_path = conf_path(program, common.config.as_deref());
+    let conf_from_flag = common.config.is_some();
     let Loaded { conf, palette, diagnostics } = load(program, default_conf, common.config.as_deref());
-    Ok(Startup { program, conf, palette, diagnostics, args, check_config: common.check_config })
+    Ok(Startup {
+        program,
+        conf,
+        palette,
+        diagnostics,
+        args,
+        check_config: common.check_config,
+        conf_path,
+        conf_from_flag,
+    })
 }

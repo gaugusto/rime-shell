@@ -10,10 +10,11 @@ use chrono::Local;
 use iced::keyboard::{self, Key, key::Named};
 use iced::widget::{Space, column, container, image, row, stack, text};
 use iced::{Alignment, Background, Border, Color, ContentFit, Element, Event, Length, Padding, Subscription, Task, Theme};
-use iced::{event, window};
+use iced::{alignment, event, window};
 use iced_sessionlock::to_session_message;
 
 use crate::caps;
+use crate::style::clock_lines;
 use crate::pam::{self, Outcome};
 use crate::secret::{self, Secret};
 use crate::style::Settings;
@@ -115,7 +116,8 @@ impl App {
     fn refresh_time(&mut self) {
         let now = Local::now();
         if self.s.show_clock {
-            self.clock = now.format_localized(&self.s.clock_format, self.s.locale).to_string();
+            // `\n` no formato (dois caracteres no .conf) quebra a linha: horas em cima dos minutos.
+            self.clock = clock_lines(&now.format_localized(&self.s.clock_format, self.s.locale).to_string());
         }
         if self.s.show_date {
             self.date = now.format_localized(&self.s.date_format, self.s.locale).to_string();
@@ -161,7 +163,7 @@ impl App {
                 Outcome::Success => return Task::done(Message::UnLock),
                 Outcome::Denied { messages } => {
                     self.failures += 1;
-                    let mut msg = if messages.is_empty() { "Senha incorreta".to_string() } else { messages.join(" ") };
+                    let mut msg = if messages.is_empty() { self.s.message.wrong_text.clone() } else { messages.join(" ") };
                     if self.failures > 1 {
                         msg.push_str(&format!(" ({} tentativas)", self.failures));
                     }
@@ -316,14 +318,21 @@ impl App {
     pub fn view<'a>(&'a self, window: window::Id) -> Element<'a, Message> {
         debug!("view: monitor {window:?}; {} caracteres", self.password.char_count());
         let s = &self.s;
-        let mut col = column![].spacing(s.spacing).align_x(Alignment::Center);
+        // Relógio e data formam um bloco; o espaço entre eles é `clock-date-spacing`.
+        let mut head = column![].spacing(s.clock_date_spacing).align_x(Alignment::Center);
         if s.show_clock {
-            col = col.push(text(&self.clock).size(s.clock.size).color(s.clock.color).font(s.clock.font));
+            let mut clock = text(&self.clock).size(s.clock.size).color(s.clock.color).font(s.clock.font);
+            if let Some(factor) = s.clock_line_height {
+                clock = clock.line_height(factor);
+            }
+            head = head.push(clock);
         }
         if s.show_date {
-            col = col.push(text(&self.date).size(s.date.size).color(s.date.color).font(s.date.font));
+            head = head.push(text(&self.date).size(s.date.size).color(s.date.color).font(s.date.font));
         }
+        let mut col = column![].spacing(s.spacing).align_x(Alignment::Center);
         if s.show_clock || s.show_date {
+            col = col.push(head);
             col = col.push(Space::new().height(s.spacing));
         }
         if s.show_user {
@@ -341,33 +350,83 @@ impl App {
 
         let (msg, color) = match &self.status {
             Status::Idle => ("", s.message.color),
-            Status::Checking => ("Verificando…", s.message.color),
+            Status::Checking => (s.message.checking_text.as_str(), s.message.color),
             Status::Failed(m) => (m.as_str(), s.message.error),
         };
-        let line = |t: &'a str, c: Color| text(t).size(s.message.size).color(c).font(s.font).align_x(Alignment::Center);
-        let mut lines = column![].spacing(4).align_x(Alignment::Center);
+        let line = |t: &'a str, c: Color| {
+            text(t).size(s.message.size).color(c).font(s.message.font).align_x(Alignment::Center)
+        };
+        let mut lines = column![].spacing(s.message.line_gap).align_x(Alignment::Center);
         if !msg.is_empty() {
             lines = lines.push(line(msg, color));
         }
         if s.show_caps_lock && self.caps_lock == Some(true) {
-            lines = lines.push(line("Caps Lock ativado", s.message.warning));
+            lines = lines.push(line(s.message.caps_lock_text.as_str(), s.message.warning));
         }
-        // Altura fixa para a tela não pular quando as mensagens aparecem.
-        col = col.push(
-            container(lines).width(s.input.width * 1.5).height(s.message.size * 4.2).align_x(Alignment::Center),
-        );
+        // Caixa de tamanho reservado: a tela não pula quando as mensagens aparecem. Sem
+        // recorte: se a mensagem for maior que a caixa, ela sobra para fora, mas aparece.
+        let box_width = s.message.box_width.unwrap_or(s.input.width * 1.5);
+        let box_height = s.message.box_height.unwrap_or(s.message.size * 4.2);
+        // Linha com espaçadores de altura reservada: a altura da linha é a do maior filho, então
+        // a caixa tem pelo menos box_height e cresce se a mensagem for mais alta (nada é cortado).
+        // O texto fica centralizado, com quebra dentro de box_width.
+        let reserved = |w: Length| Space::new().width(w).height(box_height);
+        let message_row = row![
+            reserved(Length::Fill),
+            container(lines),
+            reserved(Length::Fill),
+        ]
+        .width(box_width)
+        .align_y(Alignment::Center);
+        col = col.push(message_row);
 
-        let content = container(col).center(Length::Fill);
+        // Cartão opcional atrás do conteúdo; no padrão é transparente e sem espaço.
+        let p = &s.panel;
+        let (bg, border, border_width, radius) = (p.background, p.border, p.border_width, p.radius);
+        let shadow = p.shadow.unwrap_or_default();
+        let card = container(col).padding(p.padding).style(move |_: &Theme| container::Style {
+            background: Some(Background::Color(bg)),
+            border: Border { color: border, width: border_width, radius: radius.into() },
+            shadow,
+            ..Default::default()
+        });
+
+        let content = container(card)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(self.placement())
+            .align_x(self.h_align())
+            .align_y(self.v_align());
         let mut layers = stack![].width(Length::Fill).height(Length::Fill);
         if let Some(handle) = &self.image {
-            let dim = s.dim;
+            let (dim, dim_color) = (s.dim, s.dim_color);
             layers = layers
                 .push(image(handle.clone()).content_fit(ContentFit::Cover).width(Length::Fill).height(Length::Fill))
                 .push(container(Space::new()).width(Length::Fill).height(Length::Fill).style(move |_: &Theme| {
-                    container::Style { background: Some(Background::Color(Color::BLACK.scale_alpha(dim))), ..Default::default() }
+                    container::Style { background: Some(Background::Color(dim_color.scale_alpha(dim))), ..Default::default() }
                 }));
         }
         layers.push(content).into()
+    }
+
+    /// Afastamento do conjunto até a borda: cada lado vale só se o conjunto encosta nele.
+    fn placement(&self) -> Padding {
+        let m = self.s.margin;
+        let (h, v) = (self.s.position.horizontal(), self.s.position.vertical());
+        Padding {
+            top: if v == alignment::Vertical::Top { m.top } else { 0.0 },
+            bottom: if v == alignment::Vertical::Bottom { m.bottom } else { 0.0 },
+            left: if h == alignment::Horizontal::Left { m.left } else { 0.0 },
+            right: if h == alignment::Horizontal::Right { m.right } else { 0.0 },
+        }
+    }
+
+    fn h_align(&self) -> alignment::Horizontal {
+        self.s.position.horizontal()
+    }
+
+    fn v_align(&self) -> alignment::Vertical {
+        self.s.position.vertical()
     }
 
     fn view_input(&self) -> Element<'_, Message> {
@@ -375,33 +434,42 @@ impl App {
         let progress = self.feedback_progress();
         // Suavização: rápido no começo, lento no fim.
         let fade = |t: f32| 1.0 - (1.0 - t).powi(3);
+        // Campo vazio e ocioso com `show-input-when-empty = false`: some, mas o espaço fica.
+        let hidden = !i.show_when_empty && self.password.is_empty() && self.status == Status::Idle;
+        // Espaço interno dos lados (padrão: metade da altura, como antes).
+        let pad = i.padding.unwrap_or(i.height / 2.0);
 
-        let content: Element<'_, Message> = if self.password.is_empty() {
+        let content: Element<'_, Message> = if hidden {
+            Space::new().into()
+        } else if self.password.is_empty() {
             text(i.placeholder_text.as_str()).size(i.font_size).color(i.placeholder).font(self.s.font).into()
         } else {
             // Círculos desenhados (não um caractere da fonte, que pode sair minúsculo),
             // até caber no campo; o mais novo salta e encolhe até o tamanho normal.
-            let d = (i.font_size * 0.6).round().max(4.0);
-            let gap = (d * 0.6).round();
-            let fit = ((i.width - i.height) / (d + gap)).max(1.0) as usize;
+            let d = i.dot_size.unwrap_or((i.font_size * 0.6).round().max(4.0));
+            let gap = i.dot_spacing.unwrap_or((d * 0.6).round());
+            let color = i.dot_color.unwrap_or(i.foreground);
+            let round = i.dot_radius;
+            let fit = ((i.width - 2.0 * pad) / (d + gap)).max(1.0) as usize;
             let count = self.password.char_count().min(fit);
-            let dot = |size: f32, color: Color| {
+            let dot = move |size: f32| {
+                let corner = round.map(|r| r.min(size / 2.0)).unwrap_or(size / 2.0);
                 container(Space::new()).width(size).height(size).style(move |_: &Theme| container::Style {
                     background: Some(Background::Color(color)),
-                    border: Border { radius: (size / 2.0).into(), ..Default::default() },
+                    border: Border { radius: corner.into(), ..Default::default() },
                     ..Default::default()
                 })
             };
             let mut dots = row![].spacing(gap).align_y(Alignment::Center);
             for _ in 0..count - 1 {
-                dots = dots.push(dot(d, i.foreground));
+                dots = dots.push(dot(d));
             }
             let size = match progress {
-                Some(t) => d * (1.0 + 0.8 * (1.0 - fade(t))),
+                Some(t) => d * (1.0 + i.feedback_scale * (1.0 - fade(t))),
                 None => d,
             }
             .round();
-            dots.push(dot(size, i.foreground)).into()
+            dots.push(dot(size)).into()
         };
 
         let base = match self.status {
@@ -411,15 +479,23 @@ impl App {
             Status::Idle => i.border,
         };
         let (background, radius) = (i.background, i.radius);
-        container(content)
+        let shadow = if hidden { iced::Shadow::default() } else { i.shadow.unwrap_or_default() };
+        let (fill, border_width) = if hidden { (None, 0.0) } else { (Some(Background::Color(background)), i.border_width) };
+        // O conteúdo fica entre as margens laterais e alinhado como `alignment` manda.
+        let inner = container(content)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .padding(Padding { left: pad, right: pad, ..Padding::ZERO })
+            .align_x(i.align)
+            .align_y(alignment::Vertical::Center);
+        container(inner)
             .width(i.width)
             .height(i.height)
-            .center_x(i.width)
-            .center_y(i.height)
             .clip(true)
             .style(move |_: &Theme| container::Style {
-                background: Some(Background::Color(background)),
-                border: Border { color: base, width: i.border_width, radius: radius.into() },
+                background: fill,
+                border: Border { color: base, width: border_width, radius: radius.into() },
+                shadow,
                 ..Default::default()
             })
             .into()

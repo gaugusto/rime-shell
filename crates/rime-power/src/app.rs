@@ -1,6 +1,6 @@
-//! Interface: uma linha de botões no centro de uma superfície layer-shell de tela cheia, sobre
-//! o fundo (a imagem do monitor desfocada, ou a área de trabalho) escurecido. Um clique fora dos
-//! botões fecha; Esc fecha.
+//! Interface: o conjunto de botões (uma linha, uma coluna ou uma grade, com título e painel
+//! opcionais) numa superfície layer-shell de tela cheia, sobre o fundo (a imagem do monitor
+//! desfocada, ou a área de trabalho) escurecido. Um clique fora dos botões fecha; Esc fecha.
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
@@ -9,15 +9,15 @@ use std::process::{Command, Stdio};
 
 use iced::keyboard::{self, key::Named, Key};
 use iced::widget::{column, container, image, mouse_area, row, stack, svg, text, Space};
-use iced::{alignment, event, window, ContentFit, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
+use iced::{alignment, event, window, Color, ContentFit, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
 use iced_layershell::to_layer_message;
 use rime_core::icons::{Icon, IconFinder};
 
 use crate::background;
 use crate::config::Config;
-use rime_core::instance::{self, Remote};
 use crate::menu::{ctrl_key, ActionId, ButtonState, Key as MenuKey, Menu, Outcome};
-use crate::style::{ButtonStyle, Look, Style};
+use crate::style::{ButtonStyle, LabelPosition, Look, Style};
+use rime_core::instance::{self, Remote};
 
 #[to_layer_message]
 #[derive(Debug, Clone)]
@@ -49,6 +49,7 @@ pub struct App {
     cfg: Config,
     style: Style,
     font: Font,
+    footer_font: Font,
     menu: Menu,
     /// Um por ação, na ordem de `cfg.actions`; `None` se o ícone não foi achado.
     icons: Vec<Option<IconHandle>>,
@@ -71,14 +72,18 @@ impl App {
         pending: Option<PathBuf>,
     ) -> (Self, Task<Message>) {
         let font = base_font(&style);
+        let footer_font = match style.footer.font_family.as_deref() {
+            Some(name) => rime_core::iced_ext::font(Some(name)),
+            None => font,
+        };
         let finder = IconFinder::new();
         let icons = cfg.actions.iter().map(|a| a.icon.as_deref().and_then(|n| load_icon(&finder, n))).collect();
-        let menu = Menu::new(cfg.slots(), cfg.selected);
+        let menu = Menu::new(cfg.slots(), cfg.selected, style.layout);
         let task = match pending {
             Some(path) => Task::perform(background::load(path, style.background.blur), Message::Background),
             None => Task::none(),
         };
-        (Self { cfg, style, font, menu, icons, background }, task)
+        (Self { cfg, style, font, footer_font, menu, icons, background }, task)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
@@ -146,26 +151,57 @@ impl App {
     pub fn view(&self) -> Element<'_, Message> {
         let st = &self.style;
 
-        let buttons: Vec<Element<'_, Message>> =
-            (0..self.cfg.actions.len()).map(|i| self.button(i)).collect();
+        let set = self.buttons();
+        // Título opcional, em cima dos botões.
+        let group: Element<'_, Message> = if st.title.text.is_empty() {
+            set
+        } else {
+            let title = text(st.title.text.as_str())
+                .size(st.title.size)
+                .font(Font { weight: st.title.weight, ..self.font })
+                .color(st.title.color);
+            column![title, set].spacing(st.title.spacing).align_x(alignment::Horizontal::Center).into()
+        };
+        // Painel opcional atrás de tudo (transparente e sem borda por padrão).
+        let p = &st.panel;
+        let (panel_bg, panel_border, panel_width, panel_radius) = (p.background, p.border, p.border_width, p.radius);
+        let panel_shadow = p.shadow.map(Into::into).unwrap_or_default();
+        let group = container(group)
+            .padding(p.padding)
+            .style(move |_: &Theme| container::Style {
+                background: Some(panel_bg.into()),
+                border: iced::Border { color: panel_border, width: panel_width, radius: panel_radius.into() },
+                shadow: panel_shadow,
+                ..container::Style::default()
+            });
+
         // Clique entre os botões não fecha (a superfície inteira fecha).
-        let line = mouse_area(row(buttons).spacing(st.row_spacing).align_y(alignment::Vertical::Center))
-            .on_press(Message::Ignore);
+        let (horizontal, vertical) = (st.position.horizontal(), st.position.vertical());
+        let m = st.margin;
+        let line = container(mouse_area(group).on_press(Message::Ignore))
+            .padding(Padding { top: m[0], bottom: m[0], left: m[1], right: m[1] })
+            .width(Length::Fill)
+            .align_x(horizontal);
 
-        let (hint, hint_color) = self.hint();
-        let footer = text(hint).size(st.footer.size).color(hint_color).font(self.font);
-
-        let content = column![
-            Space::new().height(Length::Fill),
-            container(line).width(Length::Fill).align_x(alignment::Horizontal::Center),
-            Space::new().height(Length::Fill),
-            container(footer).width(Length::Fill).align_x(alignment::Horizontal::Center).padding(Padding {
-                bottom: 64.0,
-                ..Padding::ZERO
-            }),
-        ]
-        .width(Length::Fill)
-        .height(Length::Fill);
+        // O conjunto fica acima do rodapé: espaços (que se dividem) de cada lado dele.
+        let mut parts: Vec<Element<'_, Message>> = vec![
+            Space::new().width(Length::Fill).height(fill_unless(vertical == alignment::Vertical::Top)).into(),
+            line.into(),
+            Space::new().width(Length::Fill).height(fill_unless(vertical == alignment::Vertical::Bottom)).into(),
+        ];
+        if st.footer.show {
+            let (hint, hint_color) = self.hint();
+            let font = Font { weight: st.footer.font_weight, ..self.footer_font };
+            let footer = text(hint).size(st.footer.size).color(hint_color).font(font);
+            parts.push(
+                container(footer)
+                    .width(Length::Fill)
+                    .align_x(alignment::Horizontal::Center)
+                    .padding(Padding { bottom: st.footer.distance, ..Padding::ZERO })
+                    .into(),
+            );
+        }
+        let content = column(parts).width(Length::Fill).height(Length::Fill);
 
         // Fundo: a imagem (se houver) ocupa a tela; por cima, a cor de escurecimento.
         let scrim = st.background.scrim;
@@ -182,7 +218,35 @@ impl App {
         mouse_area(screen).on_press(Message::Close).into()
     }
 
-    /// Um botão: ícone (se houver) e rótulo. Com o ponteiro em cima, ele é selecionado.
+    /// Os botões, na disposição de `[layout]`: uma linha, uma coluna ou uma grade.
+    fn buttons(&self) -> Element<'_, Message> {
+        let st = &self.style;
+        let spacing = st.row_spacing;
+        let all: Vec<usize> = (0..self.cfg.actions.len()).collect();
+        match st.layout {
+            crate::menu::Layout::Row => {
+                let buttons: Vec<Element<'_, Message>> = all.iter().map(|&i| self.button(i)).collect();
+                row(buttons).spacing(spacing).align_y(alignment::Vertical::Center).into()
+            }
+            crate::menu::Layout::Column => {
+                let buttons: Vec<Element<'_, Message>> = all.iter().map(|&i| self.button(i)).collect();
+                column(buttons).spacing(spacing).align_x(alignment::Horizontal::Center).into()
+            }
+            crate::menu::Layout::Grid { columns } => {
+                let rows: Vec<Element<'_, Message>> = all
+                    .chunks(columns.max(1))
+                    .map(|chunk| {
+                        let cells: Vec<Element<'_, Message>> = chunk.iter().map(|&i| self.button(i)).collect();
+                        row(cells).spacing(spacing).align_y(alignment::Vertical::Center).into()
+                    })
+                    .collect();
+                column(rows).spacing(spacing).align_x(alignment::Horizontal::Center).into()
+            }
+        }
+    }
+
+    /// Um botão: ícone (se houver) e rótulo, na posição de `label-position`. Com o ponteiro em
+    /// cima, ele é selecionado.
     fn button(&self, index: usize) -> Element<'_, Message> {
         let st: &ButtonStyle = &self.style.button;
         let action = &self.cfg.actions[index];
@@ -197,28 +261,42 @@ impl App {
             _ => action.label.as_str(),
         };
 
-        let mut content = column![].spacing(st.spacing).align_x(alignment::Horizontal::Center);
-        if let Some(icon) = &self.icons[index] {
+        let mut parts: Vec<Element<'_, Message>> = Vec::new();
+        // Vazio em `icon-color` = a cor do texto.
+        let icon_color = look.icon.unwrap_or(look.foreground);
+        if let (true, Some(icon)) = (st.show_icon, &self.icons[index]) {
             let size = st.icon_size;
-            let element: Element<'_, Message> = match icon {
+            parts.push(match icon {
                 IconHandle::Svg(handle) => svg(handle.clone())
                     .width(size)
                     .height(size)
-                    .style(move |_: &Theme, _| svg::Style { color: Some(look.foreground) })
+                    .style(move |_: &Theme, _| svg::Style { color: Some(icon_color) })
                     .into(),
                 IconHandle::Raster(handle) => image(handle.clone()).width(size).height(size).into(),
-            };
-            content = content.push(element);
+            });
         }
-        content = content.push(
-            text(label.to_string())
-                .size(st.font_size)
-                .font(Font { weight: st.font_weight, ..self.font })
-                .color(look.foreground)
-                .align_x(alignment::Horizontal::Center),
-        );
+        if st.show_label {
+            parts.push(
+                text(label.to_string())
+                    .size(st.font_size)
+                    .font(Font { weight: st.font_weight, ..self.font })
+                    .color(look.foreground)
+                    .align_x(alignment::Horizontal::Center)
+                    .into(),
+            );
+        }
+        // Rótulo acima do ícone: a ordem das partes se inverte.
+        if st.label_position == LabelPosition::Above {
+            parts.reverse();
+        }
+        let content: Element<'_, Message> = if st.label_position == LabelPosition::Right {
+            row(parts).spacing(st.spacing).align_y(alignment::Vertical::Center).into()
+        } else {
+            column(parts).spacing(st.spacing).align_x(alignment::Horizontal::Center).into()
+        };
 
-        let (background, border, radius, border_width) = (look.background, look.border, st.radius, st.border_width);
+        let (background, border, border_width, radius) = (look.background, look.border, st.border_width, st.radius);
+        let shadow = st.shadow.map(Into::into).unwrap_or_default();
         let card = container(content)
             .width(Length::Fixed(st.width))
             .height(Length::Fixed(st.height))
@@ -227,18 +305,24 @@ impl App {
             .style(move |_: &Theme| container::Style {
                 background: Some(background.into()),
                 border: iced::Border { color: border, width: border_width, radius: radius.into() },
+                shadow,
                 ..container::Style::default()
             });
         mouse_area(card).on_enter(Message::Hover(index)).on_press(Message::Click(index)).into()
     }
 
     /// Linha do rodapé: a dica de teclas ou, na confirmação, o aviso em cor de alerta.
-    fn hint(&self) -> (&'static str, iced::Color) {
+    fn hint(&self) -> (&str, Color) {
         match self.menu.armed() {
-            Some(_) => ("Pressione de novo para confirmar", self.style.footer_alert),
-            None => ("←→/Ctrl+hl ou Tab escolhe · Enter ativa · Esc fecha", self.style.footer.color),
+            Some(_) => (self.style.footer.confirm_hint.as_str(), self.style.footer.alert),
+            None => (self.style.footer.hint.as_str(), self.style.footer.color),
         }
     }
+}
+
+/// Espaço de um lado do conjunto: nenhum se o conjunto encosta nesse lado, senão `Fill`.
+fn fill_unless(touching: bool) -> Length {
+    if touching { Length::Fixed(0.0) } else { Length::Fill }
 }
 
 /// Teclas: setas e Tab movem a seleção, Enter e espaço ativam, letras ativam o botão
@@ -266,6 +350,8 @@ fn handle_event(event: Event, _status: event::Status, _window: window::Id) -> Op
         Key::Named(Named::Escape) => MenuKey::Escape,
         Key::Named(Named::ArrowLeft) => MenuKey::Left,
         Key::Named(Named::ArrowRight) => MenuKey::Right,
+        Key::Named(Named::ArrowUp) => MenuKey::Up,
+        Key::Named(Named::ArrowDown) => MenuKey::Down,
         Key::Named(Named::Tab) if modifiers.shift() => MenuKey::BackTab,
         Key::Named(Named::Tab) => MenuKey::Tab,
         Key::Named(Named::Enter) => MenuKey::Enter,

@@ -16,9 +16,9 @@ avançar e voltar meses. Veja `rime-calendar --help` e o `.conf` padrão em
   └────────────────────────────────────────────────────────────┘
 ```
 
-O painel de hoje (número grande, dia da semana, mês de ano e horário) fica centralizado na altura
-da grade, separado dela por um divisor vertical. Com `[today-panel] show = false`, some o painel e o
-divisor, e a grade fica sozinha. (Números de semana só aparecem com `week-numbers = true`; a grade
+O painel de hoje (número grande, dia da semana, mês de ano e horário) fica à esquerda da grade
+(`position = left`), à direita (`right`) ou acima dela (`top`), separado dela por um divisor. Com
+`[today-panel] show = false`, some o painel e o divisor, e a grade fica sozinha. (Números de semana só aparecem com `week-numbers = true`; a grade
 sempre tem seis semanas.)
 
 ## Uso
@@ -66,32 +66,67 @@ Na `rime-bar`, o clique esquerdo na data abre o calendário no monitor da barra 
 ## Configuração
 
 `~/.config/rime-calendar/rime-calendar.conf` (é criado na primeira execução). O que não estiver
-no arquivo usa o padrão embutido.
+no arquivo usa o padrão embutido. Um perfil de aparência selecionado (veja o README da raiz) vale por
+cima deste arquivo.
 
-- `[general]`: `first-weekday` (`monday` ou `sunday`), `week-numbers` (números de semana ISO
-  numa coluna à esquerda), `locale` (ex.: `pt_BR`; vazio usa `LC_TIME` ou `LANG`), `position`
-  (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`,
-  `bottom-right`; padrão `top`) e `margin` (vertical horizontal, padrão `36 0`, logo abaixo
-  de uma barra de 32 px).
-- `[window]`, `[header]`, `[weekdays]`, `[days]`, `[today]`, `[today-panel]`, `[week-numbers]`,
-  `[footer]`: fonte, tamanhos, espaçamentos, raio e cores. Todas as cores são **nomes** da paleta
-  (`~/.config/rime-shell/colors.conf`), como nos outros programas.
-- `[days]`: `width` (padrão 48) e `height` (padrão 30) de cada célula, que é retangular. O dia de
-  hoje é um retângulo arredondado com essas mesmas medidas (o `radius` vale para ambos).
-  `hover-background` (padrão `surface-alt`) é o fundo do dia com o cursor em cima; no dia de hoje,
-  o fundo continua `today-background` e o cursor põe um anel de dois pixels dessa cor em volta.
-  A chave antiga `size` não existe mais e gera aviso de "desconhecida".
-- `[today-panel]`: `show`, `width` (padrão 140), `spacing` (espaço entre o painel e a grade, padrão
-  28; o divisor fica no meio), `day-font-size` (44), `day-font-weight` (bold), `font-size` (das linhas de texto),
-  `day-foreground` (accent), `foreground` (dia da semana), `muted` (mês de ano) e `divider`
-  (border). Clicar no painel volta ao mês atual.
-  - `time-format` (padrão `%H:%M`): formato do horário no estilo strftime (`%H:%M:%S` mostra
-    segundos). Vazio esconde a linha do horário. `time-font-size` (28), `time-font-weight`
-    (semibold) e `time-foreground` (foreground) ajustam a aparência.
-  - O horário e a data de hoje se atualizam sem polling: o programa acorda no começo de cada
-    minuto (ou de cada segundo, se o formato tiver segundos). Depois da meia-noite, o dia de hoje
-    (destaque e painel) passa ao novo dia; o mês mostrado só muda se ele era o mês de hoje, e
-    fica onde está se você navegou para outro.
+Sintaxes comuns (valem em todo o `.conf` dos programas):
+
+- **Cor**: nome da paleta, com opacidade opcional (`surface 85%`). Cor vazia (`chave =`) quer
+  dizer "nenhuma" (ex.: `veil =` sem véu).
+- **Lados** (`padding`, `margin`, `nav-padding`...): um valor (todos), dois (vertical horizontal)
+  ou quatro (cima direita baixo esquerda).
+- **Cantos** (`radius`): um valor (todos), dois (cima e baixo) ou quatro (cima-esquerda,
+  cima-direita, baixo-direita, baixo-esquerda).
+- **Sombra**: `shadow` (cor; vazio = sem sombra), `shadow-blur` e `shadow-offset` (vertical
+  horizontal, aceita negativo). Como a superfície é de tela cheia, a sombra não é cortada.
+- **Fonte**: `font` (família; vazio = a do programa) e `font-weight` (thin a black, ou 100–900).
+- **Formatos** (`month-format`, `weekday-format`, `format`, `time-format`): strftime do chrono
+  (`%B %Y`, `%A`, `%a`, `%H:%M`). Formato inválido gera aviso e usa o padrão.
+
+Principais chaves (o padrão de cada uma está no `.conf`):
+
+- `[general]`: `first-weekday`, `week-numbers`, `locale` (vazio usa `LC_TIME` ou `LANG`),
+  `position` (`top-left`, `top`, `top-right`, `left`, `center`, `right`, `bottom-left`, `bottom`,
+  `bottom-right`; padrão `top`) e `margin` (padrão `36 0`: em cima e embaixo 36, nos lados 0). A
+  margem só vale nos lados em que o painel encosta.
+- `[window]`: `background`, `veil` (véu sobre a tela inteira, atrás do painel; vazio = nenhum),
+  `border`, `border-width`, `radius`, `padding`, `spacing` (entre as partes do painel),
+  `shadow`, `shadow-blur`, `shadow-offset`, `font`.
+- `[header]`: `show` (false esconde a linha do título), `show-buttons` (os botões ‹ e ›),
+  `align` (`left`, `center` ou `right`), `month-format` (`%B %Y`), `prev-text` / `next-text`
+  (‹ e ›), `nav-padding` (espaço dos botões), `title-padding` (do título), `font`, `font-size`,
+  `font-weight` (do título; os botões ficam no peso normal), `header-foreground`,
+  `hover-background`, `radius`.
+- `[weekdays]`: `show`, `format` (`%a`; `%A` escreve por extenso), `font`, `font-size`,
+  `font-weight`, `muted`.
+- `[days]`: `width` (padrão 48) e `height` (padrão 30) de cada célula, que é retangular; `spacing`
+  (espaço entre as células, na horizontal e na vertical; padrão 0); `font`, `font-size`,
+  `font-weight`; `foreground`, `muted` (dias de meses vizinhos), `weekend-foreground`,
+  `weekend-background` (fundo de sábado e domingo; vazio = nenhum), `hover-background` (com o
+  cursor em cima; no dia de hoje, vira um anel), `radius`, `show-other-months` (false deixa o
+  espaço vazio, sem número). A chave antiga `size` não existe mais e gera aviso.
+- `[today]`: `today-foreground`, `today-background`, `today-font-weight`, `today-radius` (vazio =
+  o `radius` dos dias), `border` (borda fixa do dia de hoje; vazia = nenhuma), `border-width`,
+  `hover-ring-width` (a espessura do anel com o cursor em cima do dia de hoje).
+- `[today-panel]`: `show`, `position` (`left`, `right` ou `top`; acima, o painel ocupa a largura
+  da grade), `width` (painel à esquerda ou à direita), `spacing` (entre o painel e a grade), `divider`
+  e `divider-width` (0 = sem linha; o espaço continua), `background` (vazio = transparente),
+  `radius`, `padding`. Cada linha pode ser escondida: `show-day`, `show-weekday`, `show-month`
+  (e `time-format` vazio esconde o horário). Textos: `day-font` / `day-font-size` /
+  `day-font-weight` / `day-foreground` (o número do dia); `weekday-format` (`%A`), `month-format`
+  (`%B %Y`), `font`, `font-size`, `font-weight`, `foreground` (dia da semana) e `muted` (mês de
+  ano); `time-format` (`%H:%M`), `time-font`, `time-font-size`, `time-font-weight` e
+  `time-foreground`; `time-gap` (espaço entre o mês de ano e o horário). Clicar no painel volta
+  ao mês atual.
+- `[week-numbers]`: `width` (padrão 28), `font`, `font-size`, `font-weight`, `muted`.
+- `[footer]`: `show` (false esconde a linha do botão **Hoje** e da dica), `font`, `font-size`,
+  `muted`, `today-text` (padrão `Hoje`), `hint-text` (a dica das teclas) e `today-padding`
+  (espaço interno do botão Hoje, vertical horizontal; padrão `2 8`).
+
+- O horário e a data de hoje se atualizam sem polling: o programa acorda no começo de cada
+  minuto (ou de cada segundo, se o formato tiver segundos). Depois da meia-noite, o dia de hoje
+  (destaque e painel) passa ao novo dia; o mês mostrado só muda se ele era o mês de hoje, e
+  fica onde está se você navegou para outro.
 
 Cores do dia atual: `[today]` com `today-background` (padrão `accent`) e `today-foreground`
 (padrão `background`). Fins de semana usam `weekend-foreground` (padrão `foreground-dim`); se

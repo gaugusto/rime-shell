@@ -70,6 +70,30 @@ Também pelo botão "Não perturbe" no topo da central (destacado com as cores
 módulo `notifications` da rime-bar, onde o sino aparece cortado. O estado fica em
 `~/.local/state/rime-notify/dnd` e continua valendo depois de reiniciar.
 
+## Aparência
+
+O `.conf` controla a aparência inteira (o padrão reproduz o visual de antes; cada chave está
+comentada em [`rime-notify.conf`](rime-notify.conf)):
+
+| Seção | O que controla |
+|---|---|
+| `[general]` | `position`, `margin` (1 ou 2 valores), `gap`, `width`, `max-visible` e os tempos |
+| `[icon]` | `enabled`, `size`, `position` (`left`/`right`), `align`, `radius` |
+| `[popup]` | `background`, `border`, `border-width`, `radius` (1, 2 ou 4 valores), `padding` (idem), `spacing`, `text-gap`, `actions-gap`, `accent-width`, `accent-color`, `accent-side`, `shadow`, `shadow-blur`, `shadow-offset` |
+| `[popup.low]`, `[popup.critical]` | sobrescrevem `[popup]` por urgência (fundo, borda, espessura, cor do resumo, faixa de destaque) |
+| `[app-name]`, `[summary]`, `[body]` | cor, `font`, `font-size`, `font-weight`, `align` |
+| `[action]` | botões: cores, `hover-background`, `radius`, `padding`, `spacing`, `border`, `border-width`, `font` |
+| `[center]` | a central: `position`, `width`, `margin` (1, 2 ou 4 valores, como em `[general]`), `auto-height` e `max-height`, `scrollbar-width`, `scrollbar-radius`, `scrollbar-color`, `scrollbar-track` (a barra de rolagem da lista; cores vazias = as do iced), `padding`, `gap`, `header-gap`, `background`, `border`, `radius` (cantos), `shadow`, `backdrop` (fundo atrás da central), cores e textos (`title-text`, `clear-text`, `dnd-text`, `empty-text`, `count-text`, `count-one-text`) |
+| `[center.item]`, `[center.title]`, `[center.count]`, `[center.time]`, `[center.close]` | os itens e o cabeçalho da central |
+
+Fundo e borda vazios (`background = ""`) são transparentes, não pretos. A faixa de destaque
+(`accent-width`) fica por dentro da borda e segue a curva dos cantos do cartão, do
+lado dela. Com `accent-width = 0` não há faixa.
+
+A sombra (`shadow`) amplia a superfície pela folga dela, e a margem desconta essa folga: o popup
+fica no mesmo lugar, com ou sem sombra, e a distância entre popups não muda. O clique na sombra
+não aciona o popup.
+
 ## Uso
 
 Só um programa pode ser o servidor de notificações por vez. Desative as notificações de
@@ -83,7 +107,11 @@ systemd `rime-notify.service` (veja [Iniciar com a sessão](../../README.md#inic
 As cores vêm da paleta (tema selecionado e `colors.conf`). Trocar o tema ou editar o
 `colors.conf` recarrega as cores ao vivo: popups, central e itens passam a usar as novas
 sem reiniciar. Notificações abertas, o histórico e o "não perturbe" continuam como estão.
-A configuração `.conf` é lida só na inicialização.
+O `.conf` também recarrega ao salvar (e ao mudar o tema ou o perfil): popups abertos são
+redesenhados com a nova aparência, sem perder o tempo de expiração, a fila, o histórico nem o
+"não perturbe". Mudar a posição ou a camada recria os popups; a altura e a largura deles são
+atualizadas no lugar. Tempos de expiração e o limite do histórico valem para as próximas
+notificações. Um `.conf` ilegível no meio de uma gravação mantém a configuração atual.
 
 ## Detalhes
 

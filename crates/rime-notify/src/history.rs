@@ -26,6 +26,11 @@ impl<I> History<I> {
         Self { entries: VecDeque::new(), limit }
     }
 
+    /// Novo limite (da configuração recarregada). Os itens além dele saem na próxima gravação.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit;
+    }
+
     pub fn len(&self) -> usize {
         self.entries.len()
     }

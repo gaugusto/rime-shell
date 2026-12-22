@@ -30,6 +30,15 @@ impl ActionId {
     }
 }
 
+/// Como os botões se dispõem. Com `Row`, as setas para cima e para baixo não fazem nada; com
+/// `Column` e `Grid`, elas andam uma linha (na coluna, um botão; na grade, `columns` botões).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Layout {
+    Row,
+    Column,
+    Grid { columns: usize },
+}
+
 /// Uma posição do menu: a ação, a tecla de atalho (se houver) e se pede confirmação.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Slot {
@@ -44,6 +53,8 @@ pub enum Key {
     Escape,
     Left,
     Right,
+    Up,
+    Down,
     Tab,
     BackTab,
     Enter,
@@ -93,13 +104,32 @@ pub struct Menu {
     slots: Vec<Slot>,
     selected: usize,
     armed: Option<usize>,
+    layout: Layout,
+}
+
+/// Posição depois de descer (`down`) ou subir uma linha com `cols` botões por linha. Quem sai
+/// pela ponta volta do outro lado, na mesma coluna: descendo da última linha cai na primeira;
+/// subindo da primeira vai à última linha que tem a coluna. Com `cols` = 1 é a coluna.
+fn vertical_step(selected: usize, len: usize, cols: usize, down: bool) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let cols = cols.max(1);
+    if down {
+        if selected + cols < len { selected + cols } else { selected % cols }
+    } else if selected >= cols {
+        selected - cols
+    } else {
+        let target = ((len - 1) / cols) * cols + selected % cols;
+        if target < len { target } else { target - cols }
+    }
 }
 
 impl Menu {
     /// Menu com as posições dadas. Se `selected` não estiver na lista, começa na primeira.
-    pub fn new(slots: Vec<Slot>, selected: ActionId) -> Self {
+    pub fn new(slots: Vec<Slot>, selected: ActionId, layout: Layout) -> Self {
         let selected = slots.iter().position(|s| s.action == selected).unwrap_or(0);
-        Self { slots, selected, armed: None }
+        Self { slots, selected, armed: None, layout }
     }
 
     /// Botão em "confirmar", se houver.
@@ -136,6 +166,17 @@ impl Menu {
         self.armed = None;
     }
 
+    /// Anda uma linha para cima ou para baixo (veja [`Layout`]). Cancela a confirmação pendente.
+    pub fn move_vertical(&mut self, down: bool) {
+        let cols = match self.layout {
+            Layout::Row => return,
+            Layout::Column => 1,
+            Layout::Grid { columns } => columns,
+        };
+        self.selected = vertical_step(self.selected, self.slots.len(), cols, down);
+        self.armed = None;
+    }
+
     /// Ativa uma posição. Com confirmação, a primeira ativação só arma o botão; a segunda (do
     /// mesmo botão) executa. Ativar outro botão arma o novo e cancela o anterior.
     pub fn activate(&mut self, index: usize) -> Outcome {
@@ -164,6 +205,10 @@ impl Menu {
                 self.move_by(1);
                 Outcome::Nothing
             }
+            Key::Up | Key::Down => {
+                self.move_vertical(key == Key::Down);
+                Outcome::Nothing
+            }
             Key::Enter | Key::Space => self.activate(self.selected),
             Key::Char(c) => match self.index_for_key(c) {
                 Some(index) => self.activate(index),
@@ -187,17 +232,20 @@ mod tests {
         Slot { action, key, confirm }
     }
 
-    /// Mesmo layout do padrão: sair, suspender, reiniciar e desligar.
+    /// Mesmo layout do padrão: sair, suspender, reiniciar e desligar, em linha.
     fn default_menu(selected: ActionId) -> Menu {
-        Menu::new(
-            vec![
-                slot(ActionId::Logout, Some('l'), true),
-                slot(ActionId::Suspend, Some('s'), false),
-                slot(ActionId::Reboot, Some('r'), true),
-                slot(ActionId::Poweroff, Some('d'), true),
-            ],
-            selected,
-        )
+        menu_with(selected, Layout::Row, 4)
+    }
+
+    /// `n` botões (com sair e suspender primeiro), com a disposição dada.
+    fn menu_with(selected: ActionId, layout: Layout, n: usize) -> Menu {
+        let all = [
+            slot(ActionId::Logout, Some('l'), true),
+            slot(ActionId::Suspend, Some('s'), false),
+            slot(ActionId::Reboot, Some('r'), true),
+            slot(ActionId::Poweroff, Some('d'), true),
+        ];
+        Menu::new(all[..n.min(4)].to_vec(), selected, layout)
     }
 
     #[test]
@@ -212,7 +260,7 @@ mod tests {
     #[test]
     fn selecao_inicial_e_fallback() {
         assert_eq!(default_menu(ActionId::Reboot).selected, 2);
-        let sem_suspender = Menu::new(vec![slot(ActionId::Logout, None, true)], ActionId::Suspend);
+        let sem_suspender = Menu::new(vec![slot(ActionId::Logout, None, true)], ActionId::Suspend, Layout::Row);
         assert_eq!(sem_suspender.selected, 0);
     }
 
@@ -344,5 +392,78 @@ mod tests {
         m.activate(0);
         assert_eq!(m.state(0), ButtonState::Confirm);
         assert_eq!(m.state(1), ButtonState::Normal);
+    }
+
+    #[test]
+    fn linha_ignora_setas_para_cima_e_baixo() {
+        let mut m = default_menu(ActionId::Suspend);
+        assert_eq!(m.key(Key::Down), Outcome::Nothing);
+        assert_eq!(m.key(Key::Up), Outcome::Nothing);
+        assert_eq!(m.selected, 1);
+    }
+
+    #[test]
+    fn coluna_desce_e_sobe_com_volta() {
+        let mut m = menu_with(ActionId::Logout, Layout::Column, 4);
+        m.key(Key::Down);
+        assert_eq!(m.selected, 1);
+        m.key(Key::Down);
+        m.key(Key::Down);
+        m.key(Key::Down);
+        assert_eq!(m.selected, 0, "descer da última volta à primeira");
+        m.key(Key::Up);
+        assert_eq!(m.selected, 3, "subir da primeira vai à última");
+        // Na coluna, as setas para os lados continuam andando um botão.
+        m.key(Key::Right);
+        assert_eq!(m.selected, 0);
+    }
+
+    #[test]
+    fn grade_desce_e_sobe_pela_mesma_coluna() {
+        // Grade de 2 colunas com 4 botões: [0 1] [2 3].
+        let mut m = menu_with(ActionId::Logout, Layout::Grid { columns: 2 }, 4);
+        m.key(Key::Down);
+        assert_eq!(m.selected, 2);
+        m.key(Key::Down);
+        assert_eq!(m.selected, 0, "descer da última linha volta à primeira, na mesma coluna");
+        m.key(Key::Up);
+        assert_eq!(m.selected, 2);
+        m.key(Key::Right);
+        assert_eq!(m.selected, 3);
+        m.key(Key::Up);
+        assert_eq!(m.selected, 1);
+    }
+
+    #[test]
+    fn grade_incompleta_sobe_para_a_coluna_que_existe() {
+        // 3 botões em grade de 2: [0 1] [2]. Subir do 1 cairia no 3, que não existe: a última
+        // linha não tem a coluna 1, então sobe para a linha de cima, na mesma coluna (1).
+        let mut m = menu_with(ActionId::Logout, Layout::Grid { columns: 2 }, 3);
+        m.move_by(1);
+        assert_eq!(m.selected, 1);
+        m.key(Key::Up);
+        assert_eq!(m.selected, 1);
+    }
+
+    #[test]
+    fn vertical_nunca_sai_do_intervalo() {
+        for n in 1..=4 {
+            for cols in 1..=4 {
+                for sel in 0..n {
+                    for down in [true, false] {
+                        assert!(vertical_step(sel, n, cols, down) < n, "{sel} {n} {cols} {down}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn mover_na_vertical_cancela_a_confirmacao() {
+        let mut m = menu_with(ActionId::Logout, Layout::Column, 4);
+        m.key(Key::Enter);
+        assert_eq!(m.armed(), Some(0));
+        m.key(Key::Down);
+        assert_eq!(m.armed(), None);
     }
 }

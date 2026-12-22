@@ -6,16 +6,22 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 
 ## Configuração
 
-- `[bar]`: posição (em cima ou embaixo), camada, altura, margem (barra flutuante),
-  monitores, cores, borda, cantos, fonte, o sublinhado do módulo selecionado
-  (`selected-underline`, `selected-underline-width`) e o destaque ao passar o ponteiro
-  (`hover-background`, `hover-radius`, `hover-padding`).
+- `[bar]`: posição (em cima ou embaixo), camada, altura, margem por lado (barra flutuante),
+  monitores, cores, borda, cantos por canto, padding por lado, fonte e peso, separador entre
+  módulos, o sublinhado do módulo selecionado e o destaque ao passar o ponteiro
+  (`hover-background`, `hover-radius`, `hover-padding`). Veja "Aparência" abaixo.
+- `[group.left]`, `[group.center]`, `[group.right]` e o modelo `[group.*]`: uma caixa (fundo,
+  borda, cantos, padding, sombra, espaço entre módulos e altura) em volta de cada parte da barra.
 - `[layout]`: `left`, `center` e `right`, cada um com uma lista de módulos. O centro fica
   centralizado de verdade, mesmo com laterais de tamanhos diferentes.
 - `[module.NOME]`: uma instância de módulo. `type` diz qual é o módulo (se omitido, é o
   próprio NOME), então dá para ter várias instâncias do mesmo tipo com opções diferentes.
-  Todo módulo aceita `foreground`, `background`, `padding`, `radius` e `font-size`.
-  Chaves que o tipo não aceita geram aviso (`rime-bar --check-config`).
+  Todo módulo aceita as chaves comuns (abaixo, em "Aparência"). Chaves que o tipo não aceita
+  geram aviso (`rime-bar --check-config`).
+- `[module.*]`: modelo. Uma chave comum escrita aqui vale para todo módulo que não a defina na
+  própria seção (ex.: um fundo de pílula em todos).
+- Perfil (`~/.config/rime-shell/profiles/`): vale por cima do `.conf` do usuário, só com
+  aparência. Veja "Perfil" abaixo.
 
 ## Módulos
 
@@ -27,7 +33,8 @@ módulos escolhidos e ordenados no `.conf`. Veja `rime-bar --help` e o `.conf` p
 | `cpu` | Porcentagem de uso total da CPU no último intervalo (`format`, `{usage}`); ícone de chip; cores de alerta acima de `warning` e `critical` | clique esquerdo roda `left-click` (padrão vazio) |
 | `memory` | Porcentagem da memória usada (`format`, `{usage}`), e `{used}` e `{total}` em GiB; mesmas cores e limites da CPU | clique esquerdo roda `left-click` (padrão vazio) |
 | `notifications` | Sino com o número de notificações na central do rime-notify; destaca com notificações (`unread-foreground`); sino cortado com o "não perturbe" (`dnd-foreground`); sublinhado com a central aberta | clique abre/fecha a central; clique direito limpa; clique do meio liga/desliga o "não perturbe" |
-| `theme` | Ícone de paleta de pintor (`icon-size`, `foreground`); o nome do tema atual aparece no menu, marcado com ✓; sublinhado com o menu aberto | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
+| `theme` | Ícone de paleta de pintor (`icon-size`, `icon-color`, `show-icon`); o nome do tema atual aparece no menu, marcado com ✓; sublinhado com o menu aberto | clique abre o menu com os temas de `~/.config/rime-shell/themes/`; o escolhido vale ao vivo |
+| `profile` | Ícone de controles deslizantes (`icon-size`, `icon-color`, `show-icon`, `icon-position`); com `show-text = true`, mostra o nome do perfil atual; sublinhado com o menu aberto | clique abre o menu com os perfis de `~/.config/rime-shell/profiles/` (nome e descrição, o atual com ✓); o escolhido vale ao vivo |
 
 ### Módulo selecionado
 
@@ -84,6 +91,29 @@ no lado do módulo (esquerda, centro ou direita), não na posição exata dele d
 
 Clicar num tema grava a escolha (`set_theme`) e fecha o menu. Erro na troca vai para o stderr.
 
+### Menu de perfis
+
+O módulo `profile` segue o mesmo modelo: um ícone de controles e um menu com os perfis
+(`rime_core::profile::list_profiles()`). Cada item mostra o nome e, abaixo, a descrição do perfil
+(`[profile] description`), e o atual vem com ✓. Clicar grava a escolha (`set_profile`) e aplica na
+hora, pela recarga da barra.
+
+O painel é o mesmo dos temas (um só código, em `modules/menu.rs`), e as chaves `menu-*` valem para
+os dois: cada módulo as lê da própria seção. O `theme` tem a mais `menu-swatches` (prévias de cor).
+
+#### Troca pelo atalho: `--next-profile`
+
+`rime-bar --next-profile` troca para o próximo perfil (ordem alfabética, com volta), imprime o nome,
+mostra a notificação `Perfil` (ícone `preferences-system`, mesma regra do `--next-theme`) e sai.
+Um atalho no niri:
+
+```kdl
+Mod+P hotkey-overlay-title="Próximo perfil" { spawn "rime-bar" "--next-profile"; }
+```
+
+Se o layout do perfil não tem o módulo `profile`, a barra não mostra o ícone para trocar de perfil:
+nesse caso, `--next-profile` (o atalho acima) é a volta para um perfil que tenha o módulo.
+
 #### Troca pelo atalho: `--next-theme`
 
 `rime-bar --next-theme` troca para o próximo tema, na ordem alfabética da lista do menu, voltando
@@ -104,14 +134,21 @@ Mod+T hotkey-overlay-title="Próximo tema" { spawn "rime-bar" "--next-theme"; }
 O PATH da sessão pode não ter `~/.cargo/bin`; se o atalho não achar o programa, use o caminho
 completo (por exemplo `spawn "/home/USUARIO/.cargo/bin/rime-bar" "--next-theme";`).
 
-### Cores ao vivo
+### Recarga ao vivo
 
-A barra assina `rime_core::watch::palette_changes` (inotify, sem polling). Quando o tema
-selecionado, a pasta `themes/` ou o `colors.conf` mudam, ela refaz a paleta e a configuração a
-partir do `.conf` já lido, sem reiniciar. Os módulos mantêm o estado vivo: a conexão e o
-status do rime-notify não se perdem. Avisos novos saem no stderr; os já mostrados não se repetem.
+A barra assina `rime_core::watch::appearance_changes` (inotify, sem polling), com o `.conf` que
+está usando. Quando muda o tema, o `colors.conf`, o perfil selecionado, a pasta de perfis ou o
+próprio `.conf`, ela relê tudo com `rime_core::reload` (sem gravar nada) e refaz a configuração.
 
-Mudanças no `.conf` da barra (posição, altura, módulos) continuam valendo só depois de reiniciar.
+- Os módulos são casados pelo nome da instância (`[module.NOME]`), não pela posição. Uma
+  instância que muda de lugar na `[layout]`, ou que aparece ou some, mantém o estado vivo dela:
+  a conexão do rime-notify, a leitura da CPU, o áudio, e o menu aberto (que segue o módulo).
+- A superfície (layer-shell) só é recriada se mudou o que o compositor precisa saber: `position`,
+  `layer`, `height`, `margin`, `exclusive` ou `outputs`. Mudança de cor, de fonte, de grupo ou de
+  layout só redesenha. O aviso de recriação é o `Bar::surface_key`.
+- Um `.conf` vazio ou ilegível no meio de uma gravação não muda nada: a barra mantém o que está na
+  tela, sem piscar para o padrão. Um arquivo que sumiu volta ao padrão.
+- Avisos novos saem no stderr; os já mostrados não se repetem.
 
 O relógio acorda só na virada do minuto (ou do segundo, se o formato tiver segundos).
 
@@ -187,6 +224,53 @@ pavucontrol, por exemplo). A decisão é tomada uma vez, na primeira vez, e vale
 Com o escopo, o comando chega ao `sh` sem expansão do systemd: `$$`, `${HOME}` e `%h` são
 interpretados pelo `sh` (ou ficam como estão), não pelo systemd-run. O código de saída é o do
 comando, e um erro não é repetido, porque rodaria o comando em dobro.
+
+## Aparência
+
+Todas as opções novas têm como padrão o que antes estava fixo no código: sem `.conf` ou perfil,
+a barra sai igual à de antes (pixel a pixel). As chaves estão comentadas no `.conf` padrão
+(`rime-bar --print-default`). Resumo:
+
+- Lados (`margin`, `padding`, `menu-padding`, `menu-item-padding`): 1, 2 ou 4 valores (cima
+  direita baixo esquerda; 2 = vertical horizontal). Cantos (`radius`, `button-radius`): 1, 2 ou 4
+  valores (cima-esquerda cima-direita baixo-direita baixo-esquerda; 2 = cima e baixo).
+- Sombra: `shadow` (cor, vazio = sem sombra), `shadow-blur` (16) e `shadow-offset` (`4 0`).
+  No painel de menu, o prefixo é `menu-shadow`.
+- `[bar]`: `margin` e `padding` por lado; `radius` por canto; `font-weight` (400);
+  A zona exclusiva (`exclusive`) é só a altura da barra: o niri soma a margem da borda onde ela
+  está; a margem da borda oposta não tem efeito.
+  `separator` (vazio = nenhum) e `separator-color`; `selected-underline-radius` (0),
+  `selected-underline-inset` (0) e `selected-underline-position` (`bottom`, ou `top`).
+  A margem de cima (ou de baixo, na barra de baixo) entra na zona exclusiva.
+- Grupos (`[group.left]`, `[group.center]`, `[group.right]`, modelo `[group.*]`): `background`
+  (vazio), `border` (vazio), `border-width` (0), `radius` (0), `padding` (0), `shadow` (vazio),
+  `spacing` (vazio = o da barra) e `height` (`fill` ou `fit`, padrão `fill`). Grupo sem módulos
+  não desenha nada. Para "ilhas": `[bar] background = ""` e um fundo nos grupos.
+- Chaves comuns de módulo (valem também no modelo `[module.*]`): `foreground`, `background`,
+  `border`, `border-width` (0), `radius` (0), `padding` (0), `min-width` (0), `font`, `font-size`,
+  `font-weight`, `hover-background` (vazio = o da barra), `hover-foreground` (vazio = o da barra),
+  `fill-height` (true). Com `fill-height = false`, o fundo só ocupa a altura do conteúdo.
+  `min-width` é a largura mínima do fundo (ou do botão): o conteúdo fica centrado nela e, se for
+  mais largo, o fundo cresce até ele. Vale também para os botões dos workspaces.
+- Precedência: a seção `[module.NOME]` ganha do modelo `[module.*]`, e o modelo ganha do padrão da
+  barra. Um valor vazio no modelo conta como não definido. O padrão não define chaves comuns no
+  modelo nem nos módulos, para que o modelo não seja bloqueado. Um valor vazio na própria seção
+  (ex.: `background = ""`) é uma escolha: sem fundo, mesmo que o modelo tenha um.
+- Ícones (`audio`, `cpu`, `memory`, `notifications`, `theme`, `profile`): `show-icon` (true),
+  `icon-color` (vazio = a do texto ou do estado), `icon-position` (`left` ou `right`) e, onde há
+  texto, `show-text` (true; no `profile`, false). `spacing` (4) entre o ícone e o texto.
+  O `theme` não tem texto, então `icon-position` e `show-text` não se aplicam a ele.
+- `workspaces`: `button-min-width` (0), `button-height` (0 = a do texto), `active-min-width` e
+  `focused-min-width` (0; pílula que cresce), `button-border` (vazio), `button-border-width` (0),
+  `focused-border` (vazio = o de `button-border`), `focused-font-weight` (vazio = o do módulo).
+  Com `label = ""`, cada botão vira um ponto: `dot-size` dá o diâmetro (vazio = metade da fonte).
+- Menus (`menu-*`, tema e perfil): `menu-width` (260; no tema, o nome é cortado antes das prévias), `menu-radius` (6), `menu-padding` (6),
+  `menu-spacing` (2), `menu-background`, `menu-foreground`, `menu-border`, `menu-border-width` (1),
+  `menu-hover`, `menu-current`, `menu-current-mark` (`✓`, vazio = sem marca), `menu-font-size`
+  (vazio = o da barra), `menu-item-padding` (`4 8`), `menu-item-radius` (4), `menu-gap` (4,
+  distância da barra além da altura e da margem), `menu-shadow` (vazio), `menu-shadow-blur` (16),
+  `menu-shadow-offset` (`4 0`). O `theme` ainda tem `menu-swatches` (true) e
+  `menu-swatch-radius` (2), `menu-swatch-size` (vazio = 0,9 da fonte) e `menu-swatch-spacing` (3).
 
 ## Como criar um módulo
 

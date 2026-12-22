@@ -49,10 +49,11 @@ fn main() -> ExitCode {
         Source::Apps(desktop::load_entries())
     };
 
-    // No dmenu, a janela encolhe quando há menos opções do que linhas.
+    // No dmenu, a janela encolhe quando há menos linhas do que as pedidas (uma linha tem
+    // `columns` opções na grade).
     let mut cfg = cfg;
     if let Source::Lines(lines) = &source {
-        cfg.lines = cfg.lines.min(lines.len().max(1));
+        cfg.lines = cfg.lines.min(lines.len().div_ceil(theme.list.columns).max(1));
     }
 
     if let Err(err) = run_gui(cfg, theme, source) {

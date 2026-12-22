@@ -6,36 +6,39 @@
 //! "vivas" para o app (a ação padrão ainda funciona pelo clique no item) até serem
 //! fechadas pelo app, removidas ou limpas. O "não perturbe" faz o mesmo com as
 //! notificações novas (exceto as críticas, se `dnd-critical`), com a central fechada.
+//!
+//! Sombra: a superfície de cada popup (e do painel da central) é maior que o cartão pelo
+//! `extent` da sombra; a margem é descontada desse espaço, então o cartão fica no lugar de
+//! sempre e a sombra cabe na superfície. Cliques na sombra não chegam ao cartão.
 
 use std::collections::{HashSet, VecDeque};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use iced::advanced::text::Paragraph as _;
-use iced::alignment::Vertical;
+use iced::futures::Stream;
+use iced::alignment::{Horizontal, Vertical};
 use iced::widget::text::{LineHeight, Shaping, Wrapping};
 use iced::widget::{button, column, container, image, mouse_area, row, scrollable, svg, text, Space};
-use iced::{keyboard, Border, Color, Element, Length, Pixels, Size, Subscription, Task};
+use iced::{keyboard, Border, Color, Element, Length, Padding, Pixels, Shadow, Size, Subscription, Task};
 use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::to_layer_message;
 use rime_core::icons::{Icon, IconFinder};
-use rime_core::{Conf, Diagnostics, Palette};
+use rime_core::value::{Corners, Sides};
 use zbus::Connection;
 
+use crate::accent;
 use crate::dbus::{self, CloseReason, Command, Event, ServiceOptions};
 use crate::history::{self, History};
 use crate::notification::{IconSource, Notification, Urgency};
-use crate::style::{LayerKind, Position, Settings, TextStyle};
+use crate::style::{LayerKind, Look, Position, Settings, Side, TextStyle};
 
 /// Altura de linha usada no texto (padrão do iced: 1,3 × tamanho).
 const LINE_HEIGHT: f32 = 1.3;
-const TEXT_SPACING: f32 = 2.0;
-const ACTIONS_SPACING: f32 = 8.0;
-const ACTION_PADDING: [f32; 2] = [4.0, 10.0];
 const TICK: Duration = Duration::from_millis(200);
 /// Atualização das horas relativas ("há 5 min") com a central aberta.
 const CLOCK: Duration = Duration::from_secs(30);
 /// Espaço reservado à barra de rolagem da lista.
-const SCROLLBAR: f32 = 10.0;
 
 #[to_layer_message(multi)]
 #[derive(Debug, Clone)]
@@ -58,8 +61,8 @@ pub enum Message {
     Clock,
     /// Clique no painel (não fecha a central).
     Ignore,
-    /// O tema ou o `colors.conf` mudou: reconverte as cores.
-    PaletteChanged,
+    /// O tema, o `colors.conf`, o perfil ou o `.conf` mudou: relê a aparência.
+    AppearanceChanged,
 }
 
 #[derive(Debug, Clone)]
@@ -71,7 +74,10 @@ enum IconHandle {
 struct Popup {
     n: Notification,
     surface: IcedId,
+    /// Altura do cartão (sem a folga da sombra).
     height: u32,
+    /// Tamanho atual da superfície (cartão mais a folga da sombra).
+    size: (u32, u32),
     /// Margem atual da superfície (evita commits sem mudança).
     margin: (i32, i32, i32, i32),
     icon: Option<IconHandle>,
@@ -83,12 +89,14 @@ struct Popup {
 
 pub struct App {
     settings: Settings,
-    /// Configuração lida na inicialização (sem a paleta), para reconverter as cores.
-    conf: Conf,
-    /// Avisos já impressos; o recarregamento só imprime os novos.
+    /// Avisos já impressos; a recarga só imprime os novos.
     warned: HashSet<String>,
     options: ServiceOptions,
     conn: Option<Connection>,
+    /// `.conf` do programa (para observar mudanças).
+    conf_path: Option<PathBuf>,
+    /// `--config` da linha de comando (para recarregar do mesmo arquivo).
+    custom: Option<PathBuf>,
     /// Visíveis, do mais perto do canto para o mais longe.
     popups: Vec<Popup>,
     queue: VecDeque<Notification>,
@@ -103,20 +111,34 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(settings: Settings, options: ServiceOptions, conf: Conf, warned: Vec<String>) -> Self {
-        Self::with_dnd(settings, options, conf, warned, crate::dnd::load())
+    pub fn new(
+        settings: Settings,
+        options: ServiceOptions,
+        warned: Vec<String>,
+        conf_path: Option<PathBuf>,
+        custom: Option<PathBuf>,
+    ) -> Self {
+        Self::with_dnd(settings, options, warned, conf_path, custom, crate::dnd::load())
     }
 
     /// Como `new`, com o estado do "não perturbe" dado (sem ler o disco).
-    fn with_dnd(settings: Settings, options: ServiceOptions, conf: Conf, warned: Vec<String>, dnd: bool) -> Self {
+    fn with_dnd(
+        settings: Settings,
+        options: ServiceOptions,
+        warned: Vec<String>,
+        conf_path: Option<PathBuf>,
+        custom: Option<PathBuf>,
+        dnd: bool,
+    ) -> Self {
         let icons = settings.icons.then(IconFinder::new);
         let history = History::new(settings.center.history);
         Self {
             settings,
-            conf,
             warned: warned.into_iter().collect(),
             options,
             conn: None,
+            conf_path,
+            custom,
             popups: Vec::new(),
             queue: VecDeque::new(),
             icons,
@@ -134,7 +156,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             Subscription::run_with(self.options.clone(), dbus::service).map(Message::Dbus),
-            Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged),
+            Subscription::run_with(self.conf_path.clone(), appearance).map(|()| Message::AppearanceChanged),
         ];
         if self.popups.iter().any(|p| p.deadline.is_some()) {
             subs.push(iced::time::every(TICK).map(Message::Tick));
@@ -174,7 +196,7 @@ impl App {
                 Command::DisableDnd => self.set_dnd(false),
             },
             Message::ToggleDnd => self.set_dnd(!self.dnd),
-            Message::PaletteChanged => self.reload_palette(),
+            Message::AppearanceChanged => self.reload(),
             Message::Tick(now) => {
                 let expired: Vec<u32> =
                     self.popups.iter().filter(|p| p.deadline.is_some_and(|d| d <= now)).map(|p| p.n.id).collect();
@@ -224,19 +246,79 @@ impl App {
         }
     }
 
-    /// Recarrega a paleta (tema e `colors.conf`) e reconverte a aparência. Popups, central,
-    /// histórico e "não perturbe" continuam como estão; as cores novas valem na próxima
-    /// vez que cada superfície for desenhada.
-    fn reload_palette(&mut self) -> Task<Message> {
-        let mut diag = Diagnostics::new(crate::PROGRAM);
-        let palette = Palette::load(&mut diag);
-        self.settings = Settings::from_conf(&self.conf, &palette, &mut diag);
-        for m in diag.messages() {
+    /// Relê o `.conf`, o perfil e as cores e aplica a aparência aos popups e à central. Popups,
+    /// fila, histórico, "não perturbe" e os tempos de expiração continuam como estão. Se o
+    /// `.conf` não puder ser lido (no meio de uma gravação), mantém a aparência atual.
+    fn reload(&mut self) -> Task<Message> {
+        if let Some(path) = &self.conf_path
+            && path.exists()
+            && std::fs::read_to_string(path).is_err()
+        {
+            return Task::none();
+        }
+        let mut loaded = rime_core::reload(crate::PROGRAM, crate::DEFAULT_CONF, self.custom.as_deref());
+        let settings = Settings::from_conf(&loaded.conf, &loaded.palette, &mut loaded.diagnostics);
+        for m in loaded.diagnostics.messages() {
             if self.warned.insert(m.clone()) {
                 eprintln!("{}: {m}", crate::PROGRAM);
             }
         }
-        Task::none()
+        self.apply(settings)
+    }
+
+    /// Troca a aparência: recalcula alturas, ícones, superfícies e margens dos popups. Recria a
+    /// superfície só quando a âncora ou a camada mudam.
+    fn apply(&mut self, settings: Settings) -> Task<Message> {
+        let old = std::mem::replace(&mut self.settings, settings);
+        if old.icons != self.settings.icons {
+            self.icons = self.settings.icons.then(IconFinder::new);
+        }
+        self.history.set_limit(self.settings.center.history);
+        let mut heights = Vec::new();
+        for p in &self.popups {
+            let icon = self.load_icon(&p.n);
+            heights.push((measure(&p.n, &self.settings, icon.is_some()), icon));
+        }
+        for (p, (height, icon)) in self.popups.iter_mut().zip(heights) {
+            p.height = height;
+            p.icon = icon;
+        }
+        // Âncora ou camada mudam: as superfícies são recriadas. Senão, o tamanho muda no lugar
+        // (SizeChange) e as margens são reposicionadas.
+        if old.position != self.settings.position || old.layer != self.settings.layer {
+            let mut tasks = Vec::new();
+            for i in 0..self.popups.len() {
+                tasks.extend(self.recreate_popup(i));
+            }
+            tasks.push(self.restack());
+            return Task::batch(tasks);
+        }
+        // Todo popup recebe o tamanho, mesmo sem mudar: o pedido faz o compositor redesenhar a
+        // superfície logo (sem ele, a nova aparência só aparecia no próximo evento, ~1 s depois).
+        let mut tasks = Vec::new();
+        for i in 0..self.popups.len() {
+            let size = self.surface_size(self.popups[i].height);
+            let p = &mut self.popups[i];
+            p.size = size;
+            tasks.push(Task::done(Message::SizeChange { id: p.surface, size }));
+        }
+        tasks.push(self.restack());
+        Task::batch(tasks)
+    }
+
+    /// Recria a superfície do popup `i` com o tamanho e a margem atuais (a pilha vale). A nova
+    /// superfície entra no lugar da antiga, sem mudar a ordem.
+    fn recreate_popup(&mut self, i: usize) -> Vec<Task<Message>> {
+        let old = self.popups[i].surface;
+        let id = IcedId::unique();
+        let margin = self.margin_at(i);
+        let size = self.surface_size(self.popups[i].height);
+        let p = &mut self.popups[i];
+        p.surface = id;
+        p.margin = margin;
+        p.size = size;
+        let settings = self.popup_settings(self.popups[i].height, margin);
+        vec![Task::done(Message::RemoveWindow(old)), Task::done(Message::NewLayerShell { settings, id })]
     }
 
     fn popup(&self, id: u32) -> Option<&Popup> {
@@ -314,10 +396,16 @@ impl App {
             p.icon = icon;
             p.deadline = deadline;
             p.remaining = None;
-            let resize = (p.height != height).then(|| {
-                p.height = height;
-                Task::done(Message::SizeChange { id: p.surface, size: (self.settings.width as u32, height) })
-            });
+            let resized = p.height != height;
+            p.height = height;
+            let resize = if resized {
+                let size = self.surface_size(height);
+                let p = &mut self.popups[i];
+                p.size = size;
+                vec![Task::done(Message::SizeChange { id: p.surface, size })]
+            } else {
+                Vec::new()
+            };
             let task = Task::batch(resize.into_iter().chain([self.restack()]));
             return (replaced, task);
         }
@@ -345,6 +433,7 @@ impl App {
             remaining: None,
             surface: IcedId::unique(),
             height,
+            size: self.surface_size(height),
             margin: (0, 0, 0, 0),
             n,
         };
@@ -354,9 +443,15 @@ impl App {
         let margin = self.margin_at(index);
         self.popups[index].margin = margin;
 
+        let settings = self.popup_settings(height, margin);
+        Task::batch([Task::done(Message::NewLayerShell { settings, id: surface }), self.restack()])
+    }
+
+    /// Configuração de uma superfície de popup com a altura de cartão dada.
+    fn popup_settings(&self, height: u32, margin: (i32, i32, i32, i32)) -> NewLayerShellSettings {
         let s = &self.settings;
-        let settings = NewLayerShellSettings {
-            size: Some((s.width as u32, height)),
+        NewLayerShellSettings {
+            size: Some(self.surface_size(height)),
             layer: match s.layer {
                 LayerKind::Overlay => Layer::Overlay,
                 LayerKind::Top => Layer::Top,
@@ -368,8 +463,20 @@ impl App {
             output_option: OutputOption::Active,
             events_transparent: false,
             namespace: Some(crate::PROGRAM.to_string()),
-        };
-        Task::batch([Task::done(Message::NewLayerShell { settings, id: surface }), self.restack()])
+        }
+    }
+
+    /// Folga da sombra dos popups (zero sem sombra).
+    fn extent(&self) -> Sides {
+        self.settings.shadow.map(|sh| sh.extent()).unwrap_or_default()
+    }
+
+    /// Tamanho da superfície de um popup: o cartão mais a folga da sombra.
+    fn surface_size(&self, height: u32) -> (u32, u32) {
+        let e = self.extent();
+        let w = (self.settings.width + e.horizontal()).round() as u32;
+        let h = (height as f32 + e.vertical()).round() as u32;
+        (w, h)
     }
 
     fn invoke(&mut self, id: u32, key: String) -> Task<Message> {
@@ -472,19 +579,23 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// Margem (top, right, bottom, left) do popup na posição `index` da pilha.
+    /// Margem (top, right, bottom, left) da superfície do popup na posição `index` da pilha. A
+    /// folga da sombra sai da margem, para o cartão ficar onde ficaria sem sombra.
     fn margin_at(&self, index: usize) -> (i32, i32, i32, i32) {
         let s = &self.settings;
-        let offset = s.margin
-            + self.popups.iter().take(index).map(|p| p.height as f32 + s.gap).sum::<f32>();
-        let (offset, side) = (offset.round() as i32, s.margin.round() as i32);
-        let (top, bottom) = if s.position.is_top() { (offset, 0) } else { (0, offset) };
-        let (right, left) = match s.position {
-            Position::TopRight | Position::BottomRight => (side, 0),
-            Position::TopLeft | Position::BottomLeft => (0, side),
-            Position::Top | Position::Bottom => (0, 0),
+        let e = self.extent();
+        let stack = self.popups.iter().take(index).map(|p| p.height as f32 + s.gap).sum::<f32>();
+        let (top, bottom) = if s.position.is_top() {
+            (s.margin.top + stack - e.top, 0.0)
+        } else {
+            (0.0, s.margin.bottom + stack - e.bottom)
         };
-        (top, right, bottom, left)
+        let (right, left) = match s.position {
+            Position::TopRight | Position::BottomRight => (s.margin.right - e.right, 0.0),
+            Position::TopLeft | Position::BottomLeft => (0.0, s.margin.left - e.left),
+            Position::Top | Position::Bottom => (0.0, 0.0),
+        };
+        (top.round() as i32, right.round() as i32, bottom.round() as i32, left.round() as i32)
     }
 
     /// Reposiciona as superfícies cuja margem mudou (depois de abrir, fechar ou redimensionar).
@@ -522,57 +633,45 @@ impl App {
         };
         let s = &self.settings;
         let n = &p.n;
-        let layout = Layout::compute(n, s, p.icon.is_some(), s.width);
+        let look = *s.look(n.urgency);
+        let (frame, accent) = chrome(s.padding, &look);
+        let layout = Layout::compute(n, s, p.icon.is_some(), s.width, frame, accent);
 
-        let mut texts = column![].spacing(TEXT_SPACING);
-        if layout.app_name > 0.0 {
-            texts = texts.push(label(&n.app_name, &s.app_name, layout.app_name));
-        }
-        texts = texts.push(label(&n.summary, &s.summary, layout.summary));
-        if layout.body > 0.0 {
-            texts = texts.push(label(&n.body, &s.body, layout.body));
-        }
-
-        let mut main = row![].spacing(s.spacing);
-        if let Some(icon) = &p.icon {
-            let size = s.icon_size;
-            main = main.push(match icon {
-                IconHandle::Svg(h) => Element::from(svg(h.clone()).width(size).height(size)),
-                IconHandle::Raster(h) => image(h.clone()).width(size).height(size).into(),
-            });
-        }
-        main = main.push(texts.width(Length::Fill));
-
-        let mut content = column![main].spacing(ACTIONS_SPACING);
+        let mut content = column![main_row(s, p.icon.as_ref(), texts(n, s, &layout, look.foreground, true))];
         if layout.actions > 0.0 {
-            let mut actions = row![].spacing(8);
+            let mut actions = row![].spacing(s.action.spacing);
             for (key, label_text) in n.button_actions() {
                 actions = actions.push(action_button(n.id, key, label_text, s));
             }
-            content = content.push(actions);
+            content = content.spacing(s.actions_gap).push(actions);
         }
 
-        let (background, border_color) = s.colors_for(n.urgency);
-        let (radius, border_width) = (s.radius, s.border_width);
-        let popup = container(content)
-            .padding(s.padding + border_width)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .clip(true)
-            .style(move |_| container::Style {
-                background: Some(background.into()),
-                border: Border { color: border_color, width: border_width, radius: radius.into() },
-                ..container::Style::default()
-            });
-
-        mouse_area(popup)
+        let card = card(content.into(), &look, s.radius, s.padding, s.shadow.map(Into::into), Length::Fill);
+        let card = mouse_area(card)
             .on_press(Message::Clicked(n.id))
             .on_right_press(Message::Dismiss(n.id))
             .on_middle_press(Message::Dismiss(n.id))
             .on_enter(Message::Hover(n.id, true))
-            .on_exit(Message::Hover(n.id, false))
-            .into()
+            .on_exit(Message::Hover(n.id, false));
+        // A folga da sombra fica fora do cartão: cliques nela não chegam ao popup.
+        container(card).padding(Padding::from(self.extent())).width(Length::Fill).height(Length::Fill).into()
     }
+}
+
+/// Textos do cartão (resumo e corpo; o nome do app só no popup, pois o item da central o mostra no
+/// cabeçalho) na altura medida.
+fn texts<'a>(n: &'a Notification, s: &'a Settings, layout: &Layout, summary_color: Color, app: bool) -> Element<'a, Message> {
+    let mut summary = s.summary;
+    summary.color = summary_color;
+    let mut texts = column![].spacing(s.text_gap);
+    if app && layout.app_name > 0.0 {
+        texts = texts.push(label(&n.app_name, &s.app_name, layout.app_name));
+    }
+    texts = texts.push(label(&n.summary, &summary, layout.summary));
+    if layout.body > 0.0 {
+        texts = texts.push(label(&n.body, &s.body, layout.body));
+    }
+    texts.width(Length::Fill).into()
 }
 
 impl App {
@@ -581,57 +680,88 @@ impl App {
         let c = &s.center;
         let now = chrono::Local::now();
 
-        let title = text("Notificações").size(c.title.size).font(c.title.font).color(c.title.color);
-        let count = text(match self.history.len() {
-            0 => String::new(),
-            1 => "1 notificação".to_string(),
-            n => format!("{n} notificações"),
-        })
-        .size(c.time.size)
-        .font(c.time.font)
-        .color(c.time.color);
+        let title = text(&c.title_text).size(c.title.size).font(c.title.font).color(c.title.color).align_x(c.title.align);
+        let count = c.show_count.then(|| {
+            let label = match self.history.len() {
+                0 => String::new(),
+                1 => c.count_one_text.clone(),
+                n => c.count_text.replace("{n}", &n.to_string()),
+            };
+            text(label).size(c.count.size).font(c.count.font).color(c.count.color)
+        });
         let clear = (!self.history.is_empty()).then_some(Message::Clear);
-        let header = row![
-            column![title, count].spacing(2).width(Length::Fill),
-            self.dnd_button(),
-            action_button_with("Limpar tudo", clear, s),
-        ]
-        .spacing(8)
-        .align_y(Vertical::Center);
+        let heading = match count {
+            Some(count) => column![title, count].spacing(c.title_gap),
+            None => column![title],
+        };
+        let header = row![heading.width(Length::Fill), self.dnd_button(), action_button_with(&c.clear_text, clear, s)]
+            .spacing(c.header_spacing)
+            .align_y(Vertical::Center);
 
+        let auto = c.auto_height;
         let list: Element<'_, Message> = if self.history.is_empty() {
-            container(text("Nenhuma notificação").size(c.time.size + 2.0).font(c.time.font).color(c.time.color))
-                .center(Length::Fill)
-                .into()
+            let empty = text(&c.empty_text).size(c.time.size + 2.0).font(c.time.font).color(c.time.color);
+            if auto { container(empty).padding(c.padding).into() } else { container(empty).center(Length::Fill).into() }
         } else {
-            let item_width = c.width - 2.0 * (c.padding + c.border_width) - SCROLLBAR;
+            let sb = c.scrollbar;
+            let item_width = c.width - c.padding.horizontal() - 2.0 * c.border_width - sb.width;
             let items = self.history.iter().map(|e| self.view_item(e, item_width, now));
-            scrollable(column(items).spacing(c.gap).padding(iced::Padding { right: SCROLLBAR, ..Default::default() }))
-                .height(Length::Fill)
+            let height = if auto { Length::Shrink } else { Length::Fill };
+            scrollable(column(items).spacing(c.gap).padding(Padding { right: sb.width, ..Default::default() }))
+                .height(height)
+                .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().width(sb.width).scroller_width(sb.width)))
+                .style(move |theme, status| {
+                    // Sem cores no `.conf`, fica o estilo padrão do iced; `radius` vale sempre.
+                    let mut st = scrollable::default(theme, status);
+                    st.vertical_rail.border.radius = sb.radius.into();
+                    st.vertical_rail.scroller.border.radius = sb.radius.into();
+                    if let Some(color) = sb.color {
+                        st.vertical_rail.scroller.background = color.into();
+                    }
+                    if let Some(track) = sb.track {
+                        st.vertical_rail.background = Some(track.into());
+                    }
+                    st
+                })
                 .into()
         };
 
         let (background, border, radius, border_width) = (c.background, c.border, c.radius, c.border_width);
-        let panel = container(column![header, list].spacing(c.gap + 4.0))
-            .padding(c.padding + border_width)
+        let shadow = c.shadow.map(Shadow::from).unwrap_or_default();
+        let frame = Padding::from(Sides { top: c.padding.top + border_width, right: c.padding.right + border_width, bottom: c.padding.bottom + border_width, left: c.padding.left + border_width });
+        let panel = container(column![header, list].spacing(c.header_gap))
+            .padding(frame)
             .width(c.width)
-            .height(Length::Fill)
+            .height(if auto { Length::Shrink } else { Length::Fill })
             .style(move |_| container::Style {
                 background: Some(background.into()),
                 border: Border { color: border, width: border_width, radius: radius.into() },
+                shadow,
                 ..container::Style::default()
             });
+        let panel = if auto && c.max_height > 0.0 { panel.max_height(c.max_height) } else { panel };
         let area = container(mouse_area(panel).on_press(Message::Ignore))
-            .padding(c.margin)
+            .padding(Padding::from(c.margin))
             .width(Length::Fill)
             .height(Length::Fill);
-        let area = match s.position {
-            Position::TopLeft | Position::BottomLeft => area.align_left(Length::Fill),
-            Position::Top | Position::Bottom => area.center_x(Length::Fill),
-            Position::TopRight | Position::BottomRight => area.align_right(Length::Fill),
+        let side = c.position.unwrap_or(match s.position {
+            Position::TopLeft | Position::BottomLeft => Horizontal::Left,
+            Position::Top | Position::Bottom => Horizontal::Center,
+            Position::TopRight | Position::BottomRight => Horizontal::Right,
+        });
+        let area = match side {
+            Horizontal::Left => area.align_left(Length::Fill),
+            Horizontal::Center => area.center_x(Length::Fill),
+            Horizontal::Right => area.align_right(Length::Fill),
         };
+        let area = match (auto, s.position.is_top()) {
+            (false, _) => area,
+            (true, true) => area.align_top(Length::Fill),
+            (true, false) => area.align_bottom(Length::Fill),
+        };
+        let backdrop = c.backdrop.unwrap_or(Color::TRANSPARENT);
         // Clique fora do painel fecha.
-        mouse_area(area.style(|_| container::Style { background: Some(Color::TRANSPARENT.into()), ..Default::default() }))
+        mouse_area(area.style(move |_| container::Style { background: Some(backdrop.into()), ..Default::default() }))
             .on_press(Message::CloseCenter)
             .into()
     }
@@ -640,11 +770,11 @@ impl App {
     fn dnd_button(&self) -> Element<'_, Message> {
         let s = &self.settings;
         if !self.dnd {
-            return action_button_with("Não perturbe", Some(Message::ToggleDnd), s);
+            return action_button_with(&s.center.dnd_text, Some(Message::ToggleDnd), s);
         }
-        let (bg, fg, radius) = (s.center.dnd_background, s.center.dnd_foreground, s.action_radius);
-        button(text("Não perturbe").size(s.action.size).font(s.action.font).shaping(Shaping::Advanced))
-            .padding(ACTION_PADDING)
+        let (bg, fg, radius) = (s.center.dnd_background, s.center.dnd_foreground, s.action.radius);
+        button(text(&s.center.dnd_text).size(s.action.text.size).font(s.action.text.font).shaping(Shaping::Advanced))
+            .padding(s.action.padding)
             .on_press(Message::ToggleDnd)
             .style(move |_, status| button::Style {
                 background: Some(
@@ -669,49 +799,113 @@ impl App {
         now: chrono::DateTime<chrono::Local>,
     ) -> Element<'a, Message> {
         let s = &self.settings;
+        let c = &s.center;
         let n = &e.n;
-        let layout = Layout::compute(n, s, e.icon.is_some(), width);
+        let (look, radius, pad) = s.item_card(n.urgency);
+        let (frame, accent) = chrome(pad, &look);
+        let layout = Layout::compute(n, s, e.icon.is_some(), width, frame, accent);
 
         let app = if n.app_name.trim().is_empty() { "" } else { n.app_name.as_str() };
-        let close = button(text("×").size(s.summary.size).color(s.center.time.color).line_height(1.0))
-            .padding([0, 4])
-            .on_press(Message::Remove(n.id))
-            .style(|_, _| button::Style::default());
-        let header = row![
+        let mut header = row![
             text(app).size(s.app_name.size).font(s.app_name.font).color(s.app_name.color).width(Length::Fill),
-            text(history::when(e.received, now)).size(s.center.time.size).font(s.center.time.font).color(s.center.time.color),
-            close,
+            text(history::when(e.received, now)).size(c.time.size).font(c.time.font).color(c.time.color),
         ]
-        .spacing(6)
+        .spacing(c.item_header_spacing)
         .align_y(Vertical::Center);
-
-        let mut texts = column![label(&n.summary, &s.summary, layout.summary)].spacing(TEXT_SPACING);
-        if layout.body > 0.0 {
-            texts = texts.push(label(&n.body, &s.body, layout.body));
+        if c.close.show {
+            header = header.push(
+                button(text("×").size(c.close.size).color(c.close.color).line_height(1.0))
+                    .padding([0, 4])
+                    .on_press(Message::Remove(n.id))
+                    .style(|_, _| button::Style::default()),
+            );
         }
-        let mut main = row![].spacing(s.spacing);
-        if let Some(icon) = &e.icon {
-            let size = s.icon_size;
-            main = main.push(match icon {
-                IconHandle::Svg(h) => Element::from(svg(h.clone()).width(size).height(size)),
-                IconHandle::Raster(h) => image(h.clone()).width(size).height(size).into(),
-            });
-        }
-        main = main.push(texts.width(Length::Fill));
 
-        let (background, border_color) = s.colors_for(n.urgency);
-        let (radius, border_width) = (s.radius, s.border_width);
-        let card = container(column![header, main].spacing(4))
-            .padding(s.padding + border_width)
+        let body = column![header, main_row(s, e.icon.as_ref(), texts(n, s, &layout, look.foreground, false))]
+            .spacing(c.item_spacing);
+        let card = card(body.into(), &look, radius, pad, None, Length::Shrink);
+        mouse_area(card).on_press(Message::ItemClicked(n.id)).into()
+    }
+}
+
+/// Caixa de um cartão além do conteúdo, por lado: padding e borda; e a largura da faixa de destaque.
+fn chrome(pad: Sides, look: &Look) -> (Sides, f32) {
+    let bw = look.border_width;
+    (Sides { top: pad.top + bw, right: pad.right + bw, bottom: pad.bottom + bw, left: pad.left + bw }, look.accent_width)
+}
+
+/// Cartão. Sem faixa, um contêiner só (fundo, sombra e borda). Com faixa, o widget de `accent`
+/// mede o corpo e dá à faixa a altura dele (funciona em lista rolável, sem altura fixa).
+fn card<'a>(
+    content: Element<'a, Message>,
+    look: &Look,
+    radius: Corners,
+    pad: Sides,
+    shadow: Option<Shadow>,
+    height: Length,
+) -> Element<'a, Message> {
+    let (_, accent) = chrome(pad, look);
+    let bw = look.border_width;
+    let (background, edge, width) = (look.background, look.border, look.border_width);
+    if accent == 0.0 {
+        // Sem faixa, um só contêiner desenha fundo, sombra e borda: é o que o padrão sempre usou, e
+        // assim as bordas arredondadas ficam idênticas (camadas separadas mudam o serrilhado).
+        let body = container(content).padding(pad).width(Length::Fill).height(height);
+        return container(body)
+            .padding(bw)
             .width(Length::Fill)
+            .height(height)
             .clip(true)
             .style(move |_| container::Style {
                 background: Some(background.into()),
-                border: Border { color: border_color, width: border_width, radius: radius.into() },
+                border: Border { color: edge, width, radius: radius.into() },
+                shadow: shadow.unwrap_or_default(),
                 ..container::Style::default()
-            });
-        mouse_area(card).on_press(Message::ItemClicked(n.id)).into()
+            })
+            .into();
     }
+    let right = look.accent_side == Side::Right;
+    let mut inset = Padding::from(Sides {
+        top: pad.top + bw,
+        right: pad.right + bw,
+        bottom: pad.bottom + bw,
+        left: pad.left + bw,
+    });
+    if right {
+        inset.right += accent;
+    } else {
+        inset.left += accent;
+    }
+    let (top, bottom) = match look.accent_side {
+        Side::Left => (radius.top_left, radius.bottom_left),
+        Side::Right => (radius.top_right, radius.bottom_right),
+    };
+    let body = container(content).padding(inset).width(Length::Fill).height(height);
+    let strip = accent::Strip { color: look.accent, border: bw, accent, top, bottom, right };
+    let style = accent::Style {
+        background,
+        shadow: shadow.unwrap_or_default(),
+        edge,
+        edge_width: width,
+        radius: radius.into(),
+    };
+    accent::accented(body.into(), strip, style, Length::Fill, height)
+}
+
+/// Ícone e textos lado a lado, na ordem e no alinhamento vertical de `[icon]`.
+fn main_row<'a>(s: &Settings, icon: Option<&'a IconHandle>, texts: Element<'a, Message>) -> Element<'a, Message> {
+    let size = s.icon.size;
+    let picture: Option<Element<'a, Message>> = icon.map(|icon| match icon {
+        IconHandle::Svg(h) => Element::from(svg(h.clone()).width(size).height(size)),
+        IconHandle::Raster(h) => image(h.clone()).width(size).height(size).border_radius(s.icon.radius).into(),
+    });
+    let mut main = row![].spacing(s.spacing).align_y(s.icon.align);
+    match (picture, s.icon.side) {
+        (Some(p), Side::Left) => main = main.push(p).push(texts),
+        (Some(p), Side::Right) => main = main.push(texts).push(p),
+        (None, _) => main = main.push(texts),
+    }
+    main.into()
 }
 
 fn anchor(position: Position) -> Anchor {
@@ -732,10 +926,13 @@ fn label<'a>(content: &'a str, style: &TextStyle, height: f32) -> Element<'a, Me
             .size(style.size)
             .font(style.font)
             .color(style.color)
+            .align_x(style.align)
+            .width(Length::Fill)
             .shaping(Shaping::Advanced)
             .wrapping(Wrapping::WordOrGlyph),
     )
     .height(Length::Fixed(height))
+    .width(Length::Fill)
     .clip(true)
     .into()
 }
@@ -746,20 +943,25 @@ fn action_button<'a>(id: u32, key: &str, label_text: &'a str, s: &Settings) -> E
 
 /// Botão no estilo das ações; sem mensagem fica desativado (esmaecido).
 fn action_button_with<'a>(label_text: &'a str, message: Option<Message>, s: &Settings) -> Element<'a, Message> {
-    let (bg, hover, fg, radius) = (s.action_background, s.action_hover, s.action.color, s.action_radius);
-    button(text(label_text).size(s.action.size).font(s.action.font).shaping(Shaping::Advanced))
-        .padding(ACTION_PADDING)
+    let a = &s.action;
+    let (bg, hover, fg, radius) = (a.background, a.hover, a.text.color, a.radius);
+    let (edge, width) = (a.border, a.border_width);
+    button(text(label_text).size(a.text.size).font(a.text.font).shaping(Shaping::Advanced))
+        .padding(a.padding)
         .on_press_maybe(message)
         .style(move |_, status| button::Style {
-            background: Some(if matches!(status, button::Status::Hovered | button::Status::Pressed) { hover } else { bg }.into()),
+            background: Some((if matches!(status, button::Status::Hovered | button::Status::Pressed) { hover } else { bg }).into()),
             text_color: if status == button::Status::Disabled { fg.scale_alpha(0.4) } else { fg },
-            border: Border { radius: radius.into(), ..Border::default() },
+            border: match edge {
+                Some(color) => Border { color, width, radius: radius.into() },
+                None => Border { radius: radius.into(), ..Border::default() },
+            },
             ..button::Style::default()
         })
         .into()
 }
 
-/// Alturas (em px) de cada parte do popup, medidas com o mesmo motor de texto do iced.
+/// Alturas (em px) de cada parte do cartão, medidas com o mesmo motor de texto do iced.
 struct Layout {
     app_name: f32,
     summary: f32,
@@ -769,10 +971,11 @@ struct Layout {
 }
 
 impl Layout {
-    /// `width`: largura externa do cartão (popup ou item da central).
-    fn compute(n: &Notification, s: &Settings, has_icon: bool, width: f32) -> Self {
-        let inner = width - 2.0 * (s.padding + s.border_width);
-        let text_width = (inner - if has_icon { s.icon_size + s.spacing } else { 0.0 }).max(20.0);
+    /// `width`: largura externa do cartão (popup ou item da central). `frame`: padding mais borda
+    /// por lado; `accent`: largura da faixa de destaque (ocupa a largura do lado dela).
+    fn compute(n: &Notification, s: &Settings, has_icon: bool, width: f32, frame: Sides, accent: f32) -> Self {
+        let inner = width - frame.horizontal() - accent;
+        let text_width = (inner - if has_icon { s.icon.size + s.spacing } else { 0.0 }).max(20.0);
 
         let app_name = if s.show_app_name && !n.app_name.trim().is_empty() {
             s.app_name.size * LINE_HEIGHT
@@ -786,15 +989,16 @@ impl Layout {
             clamp_lines(measure_text(&n.body, &s.body, text_width), &s.body, s.max_body_lines)
         };
         let parts = [app_name, summary, body].iter().filter(|h| **h > 0.0).count();
-        let text_h = app_name + summary + body + TEXT_SPACING * parts.saturating_sub(1) as f32;
-        let main_h = if has_icon { text_h.max(s.icon_size) } else { text_h };
+        let text_h = app_name + summary + body + s.text_gap * parts.saturating_sub(1) as f32;
+        let main_h = if has_icon { text_h.max(s.icon.size) } else { text_h };
+        let pad = s.action.padding;
         let actions = if n.button_actions().next().is_some() {
-            s.action.size * LINE_HEIGHT + 2.0 * ACTION_PADDING[0]
+            s.action.text.size * LINE_HEIGHT + pad.vertical()
         } else {
             0.0
         };
-        let content = main_h + if actions > 0.0 { ACTIONS_SPACING + actions } else { 0.0 };
-        let total = content + 2.0 * (s.padding + s.border_width);
+        let content = main_h + if actions > 0.0 { s.actions_gap + actions } else { 0.0 };
+        let total = content + frame.vertical();
         Self { app_name, summary, body, actions, total }
     }
 }
@@ -820,27 +1024,79 @@ fn measure_text(content: &str, style: &TextStyle, width: f32) -> f32 {
     paragraph.min_bounds().height
 }
 
-/// Altura total do popup em pixels inteiros (`has_icon`: o ícone foi encontrado e carregado).
+/// Altura do cartão do popup em pixels inteiros (`has_icon`: o ícone foi encontrado e carregado).
 fn measure(n: &Notification, s: &Settings, has_icon: bool) -> u32 {
-    Layout::compute(n, s, has_icon, s.width).total.ceil() as u32
+    let (frame, accent) = chrome(s.padding, s.look(n.urgency));
+    Layout::compute(n, s, has_icon, s.width, frame, accent).total.ceil() as u32
 }
 
+/// Fluxo da aparência: relê ao mudar o tema, as cores, o perfil ou o `.conf` dado.
+fn appearance(conf: &Option<PathBuf>) -> impl Stream<Item = ()> + use<> {
+    rime_core::watch::appearance_changes(conf.clone())
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::notification::Urgency;
     use rime_core::colors::DEFAULT_COLORS;
+    use rime_core::{Conf, Palette};
 
-    /// App com a configuração padrão, sem D-Bus, sem ícones e com o "não perturbe" desligado.
-    fn nova_app(max_visible: usize) -> App {
-        let mut d = Diagnostics::new("teste");
+    /// Mede um cartão com faixa sem limite de altura (como nos itens da central, dentro da lista
+    /// rolável). Com a faixa de altura `Fill` dentro de uma pilha, ela ficava com altura zero e o
+    /// cartão colapsava: os itens sumiam da central. A faixa tem de ter a altura do conteúdo.
+    #[test]
+    fn cartao_com_faixa_tem_a_altura_do_conteudo() {
+        use iced::advanced::layout::Limits;
+        use iced::advanced::widget::Tree;
+
+        let mut renderer = iced_renderer::fallback::Renderer::Secondary(iced_tiny_skia::Renderer::new(
+            iced::Font::DEFAULT,
+            Pixels(16.0),
+        ));
+        let look = Look {
+            background: Color::BLACK,
+            border: Color::WHITE,
+            border_width: 1.0,
+            foreground: Color::WHITE,
+            accent_width: 6.0,
+            accent: Color::from_rgb(1.0, 0.0, 0.0),
+            accent_side: Side::Left,
+        };
+        let corners = Corners { top_left: 18.0, top_right: 18.0, bottom_right: 18.0, bottom_left: 18.0 };
+        let pad = Sides { top: 8.0, right: 8.0, bottom: 8.0, left: 8.0 };
+        let content: Element<'_, Message> = iced::widget::column![text("Olá"), text("Um corpo"), text("Mais um")].into();
+        let mut el = card(content, &look, corners, pad, None, Length::Shrink);
+        let mut tree = Tree::new(&el);
+        let limits = Limits::new(Size::ZERO, Size::new(400.0, f32::INFINITY));
+        let node = el.as_widget_mut().layout(&mut tree, &renderer, &limits);
+        let altura = node.size().height;
+        assert!(altura > 40.0, "o cartão colapsou: altura {altura}");
+        for filho in node.children() {
+            assert!(
+                (filho.bounds().height - altura).abs() < 0.5,
+                "camada com altura {} em cartão de {altura}",
+                filho.bounds().height
+            );
+        }
+        let _ = &mut renderer;
+    }
+
+    /// Configuração padrão com o `.conf` dado por cima, sem D-Bus, sem ícones e com o "não
+    /// perturbe" desligado.
+    fn app_com(max_visible: usize, user: &str) -> App {
+        let mut d = rime_core::Diagnostics::new("teste");
         let palette = Palette::from_conf(&Conf::parse(DEFAULT_COLORS, "colors", &mut d), &mut d);
-        let conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        let mut conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        conf.merge(Conf::parse(user, "user", &mut d));
         let mut settings = Settings::from_conf(&conf, &palette, &mut d);
         settings.max_visible = max_visible;
         settings.icons = false;
-        App::with_dnd(settings, ServiceOptions { replace: false }, conf, Vec::new(), false)
+        App::with_dnd(settings, ServiceOptions { replace: false }, Vec::new(), None, None, false)
+    }
+
+    fn nova_app(max_visible: usize) -> App {
+        app_com(max_visible, "")
     }
 
     fn n(id: u32, app: &str, tag: Option<&str>) -> Notification {
@@ -925,5 +1181,58 @@ mod tests {
         assert!(fechados.is_empty());
         assert_eq!(app.popups.len(), 2);
         assert_eq!(vivos(&app), [1, 2]);
+    }
+
+    #[test]
+    fn altura_padrao_nao_mudou() {
+        // Nome do app (11 × 1,3) + resumo (15 × 1,3) + 2 de espaço + 2 × (12 + 1) de moldura.
+        let app = nova_app(3);
+        assert_eq!(measure(&n(1, "T", None), &app.settings, false), 62);
+    }
+
+    #[test]
+    fn sombra_aumenta_a_superficie_sem_mexer_na_pilha() {
+        let mut app = app_com(3, "[popup]\nshadow = background\nshadow-blur = 16\nshadow-offset = 4 0\n");
+        let e = app.extent();
+        assert_eq!((e.top, e.bottom, e.left, e.right), (12.0, 20.0, 16.0, 16.0));
+        let _ = app.store(n(1, "a", None));
+        let _ = app.store(n(2, "a", None));
+        let h = app.popups[0].height;
+        assert_eq!(app.surface_size(h), (app.settings.width as u32 + 32, h + 32));
+        // Margem de cima do primeiro: 12 menos a folga de cima (12); o segundo fica h + gap abaixo.
+        let (t0, r0, _, _) = app.margin_at(0);
+        let (t1, _, _, _) = app.margin_at(1);
+        assert_eq!(t0, 0);
+        assert_eq!(r0, 12 - 16);
+        assert_eq!(t1 - t0, h as i32 + app.settings.gap as i32);
+    }
+
+    #[test]
+    fn recarga_recalcula_altura_e_margens_com_popup_aberto() {
+        let mut app = nova_app(3);
+        let _ = app.store(n(1, "a", None));
+        let antes = app.popups[0].height;
+        let deadline = app.popups[0].deadline;
+        let mut d = rime_core::Diagnostics::new("teste");
+        let palette = Palette::from_conf(&Conf::parse(DEFAULT_COLORS, "colors", &mut d), &mut d);
+        let mut conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        conf.merge(Conf::parse("[popup]\npadding = 30\n[general]\nmargin = 40\n", "u", &mut d));
+        let settings = Settings::from_conf(&conf, &palette, &mut d);
+        let _ = app.apply(settings);
+        assert!(app.popups[0].height > antes);
+        assert_eq!(app.popups[0].margin.1, 40);
+        assert_eq!(app.popups[0].deadline, deadline, "o tempo de expiração continua");
+        assert_eq!(app.popups.len(), 1);
+    }
+
+    #[test]
+    fn urgencia_critica_com_faixa_e_cor() {
+        let app = app_com(3, "[popup.critical]\naccent-width = 6\naccent-color = warning\nforeground = warning\n");
+        let mut c = n(1, "a", None);
+        c.urgency = Urgency::Critical;
+        assert_eq!(app.settings.look(Urgency::Critical).accent_width, 6.0);
+        assert_eq!(app.settings.look(Urgency::Normal).accent_width, 0.0);
+        let (frame, accent) = chrome(app.settings.padding, app.settings.look(c.urgency));
+        assert_eq!((frame.left, accent), (13.0, 6.0));
     }
 }

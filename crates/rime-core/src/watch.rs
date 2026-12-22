@@ -1,17 +1,18 @@
 //! Avisos de mudança em arquivos e pastas, sem polling (feature `watch`).
 //!
-//! [`palette_changes`] emite um item quando muda o arquivo de tema selecionado, a pasta
-//! `themes/` (um `.conf` criado, alterado ou apagado) ou o `colors.conf`. Escritas atômicas
-//! (arquivo temporário + rename) também disparam. Rajadas de eventos viram um aviso só,
-//! após 150 ms sem novidades.
+//! [`appearance_changes`] emite um item quando muda a aparência que vale para todos os programas:
+//! o tema selecionado, a pasta `themes/` (um `.conf` criado, alterado ou apagado), o `colors.conf`,
+//! a seleção de perfil, a pasta `profiles/` (um `.conf`) e, se dado, o `.conf` do próprio programa.
+//! Escritas atômicas (arquivo temporário + rename) também disparam. Rajadas de eventos viram um
+//! aviso só, após 150 ms sem novidades.
 //!
 //! [`paths_changes`] faz o mesmo para caminhos dados: arquivos e pastas (veja [`Target`]).
-//! Diferente da paleta, emite um aviso logo depois de armar o observador: quem leu o estado
-//! antes disso confere de novo com esse aviso, sem perder uma mudança que aconteceu no meio.
+//! Diferente de [`appearance_changes`], emite um aviso logo depois de armar o observador: quem leu o
+//! estado antes disso confere de novo com esse aviso, sem perder uma mudança que aconteceu no meio.
 //!
-//! Uso com iced (o programa recarrega a paleta ao receber o aviso):
+//! Uso com iced (o programa recarrega a aparência ao receber o aviso):
 //! ```ignore
-//! iced::Subscription::run(rime_core::watch::palette_changes).map(|()| Message::Cores)
+//! iced::Subscription::run(|| rime_core::watch::appearance_changes(None)).map(|()| Message::Aparencia)
 //! ```
 //! O fluxo termina sozinho se o caminho base não existir (sem HOME) ou se o stream for
 //! descartado. As pastas pai (`~/.config/rime-shell`, `~/.local/state/rime-shell`) são
@@ -50,15 +51,19 @@ pub enum Target {
     Dir { path: PathBuf, ext: Option<&'static str> },
 }
 
-/// Stream de avisos de mudança na paleta. Veja o módulo para o uso.
-pub fn palette_changes() -> UnboundedReceiver<()> {
+/// Stream de avisos de mudança na aparência (tema, cores, perfil e, se `conf` for dado, o `.conf`
+/// do programa). Veja o módulo para o uso. Não emite aviso inicial.
+pub fn appearance_changes(conf: Option<PathBuf>) -> UnboundedReceiver<()> {
     let (tx, rx) = unbounded();
     if let Some(targets) = Targets::user() {
         // Cria as pastas pai, como antes: sem elas não há o que observar.
         for d in targets.dirs() {
             let _ = std::fs::create_dir_all(d);
         }
-        let items = targets.items();
+        let mut items = targets.items();
+        if let Some(conf) = conf {
+            items.push(Armed::new(Target::File(conf)));
+        }
         std::thread::Builder::new()
             .name("rime-core-watch".into())
             .spawn(move || watch_loop(tx, items, false))
@@ -86,26 +91,37 @@ pub fn paths_changes(targets: Vec<Target>) -> UnboundedReceiver<()> {
     rx
 }
 
-/// Caminhos que importam para a paleta.
+/// Caminhos que importam para a aparência compartilhada.
 #[derive(Debug, Clone)]
 struct Targets {
     colors: PathBuf,
     state: PathBuf,
     themes: PathBuf,
+    profile_state: PathBuf,
+    profiles: PathBuf,
 }
 
 impl Targets {
     fn user() -> Option<Self> {
-        Some(Self { colors: paths::colors_conf()?, state: paths::theme_state()?, themes: paths::themes_dir()? })
+        Some(Self {
+            colors: paths::colors_conf()?,
+            state: paths::theme_state()?,
+            themes: paths::themes_dir()?,
+            profile_state: paths::profile_state()?,
+            profiles: paths::profiles_dir()?,
+        })
     }
 
-    /// Os caminhos da paleta: o `colors.conf`, o estado e os `.conf` da pasta de temas.
-    /// Arquivos temporários (`.swp`, `.tmp`) não contam.
+    /// Os caminhos da aparência: o `colors.conf`, o estado do tema, os `.conf` da pasta de
+    /// temas, o estado do perfil e os `.conf` da pasta de perfis. Arquivos temporários
+    /// (`.swp`, `.tmp`) não contam.
     fn items(&self) -> Vec<Armed> {
         [
             Target::File(self.colors.clone()),
             Target::File(self.state.clone()),
             Target::Dir { path: self.themes.clone(), ext: Some("conf") },
+            Target::File(self.profile_state.clone()),
+            Target::Dir { path: self.profiles.clone(), ext: Some("conf") },
         ]
         .into_iter()
         .map(Armed::new)
@@ -114,11 +130,16 @@ impl Targets {
 
     /// Pastas pai dos caminhos (criadas se faltarem).
     fn dirs(&self) -> Vec<PathBuf> {
-        [self.colors.parent(), self.state.parent(), Some(self.themes.as_path())]
-            .into_iter()
-            .flatten()
-            .map(Path::to_path_buf)
-            .collect()
+        [
+            self.colors.parent(),
+            self.state.parent(),
+            Some(self.themes.as_path()),
+            Some(self.profiles.as_path()),
+        ]
+        .into_iter()
+        .flatten()
+        .map(Path::to_path_buf)
+        .collect()
     }
 }
 
@@ -301,9 +322,16 @@ mod tests {
     use crate::theme::testutil::tmpdir;
     use std::fs;
 
-    /// Alvos da paleta com caminhos fictícios (só para testar o filtro, sem o disco).
+    /// Alvos da aparência com caminhos fictícios (só para testar o filtro, sem o disco).
     fn palette_items() -> Vec<Armed> {
-        Targets { colors: "/c/colors.conf".into(), state: "/s/theme".into(), themes: "/c/themes".into() }.items()
+        Targets {
+            colors: "/c/colors.conf".into(),
+            state: "/s/theme".into(),
+            themes: "/c/themes".into(),
+            profile_state: "/s/profile".into(),
+            profiles: "/c/profiles".into(),
+        }
+        .items()
     }
 
     fn concerns(items: &[Armed], path: &str) -> bool {
@@ -332,6 +360,11 @@ mod tests {
         assert!(!concerns(&t, "/c/themes/sub/x.conf"));
         assert!(!concerns(&t, "/s/theme.tmp"));
         assert!(!concerns(&t, "/c/outro.conf"));
+        // Perfil: a seleção e os .conf da pasta de perfis.
+        assert!(concerns(&t, "/s/profile"));
+        assert!(concerns(&t, "/c/profiles/ilhas.conf"));
+        assert!(!concerns(&t, "/c/profiles/notas.txt"));
+        assert!(!concerns(&t, "/s/profile.tmp"));
     }
 
     #[test]
@@ -371,6 +404,8 @@ mod tests {
             colors: dir.join("config").join("colors.conf"),
             state: dir.join("state").join("theme"),
             themes: dir.join("config").join("themes"),
+            profile_state: dir.join("state").join("profile"),
+            profiles: dir.join("config").join("profiles"),
         };
         fs::create_dir_all(&targets.themes).unwrap();
         fs::create_dir_all(dir.join("state")).unwrap();
@@ -404,6 +439,8 @@ mod tests {
             colors: dir.join("config").join("colors.conf"),
             state: dir.join("state").join("theme"),
             themes: dir.join("config").join("themes"),
+            profile_state: dir.join("state").join("profile"),
+            profiles: dir.join("config").join("profiles"),
         };
         fs::create_dir_all(dir.join("state")).unwrap();
         fs::create_dir_all(&targets.themes).unwrap();
@@ -452,6 +489,31 @@ mod tests {
         atomic_write(&conf, "b\n");
         assert!(recv_within(&mut rx, Duration::from_secs(5)), "rename sobre o arquivo avisa");
         assert!(!recv_within(&mut rx, Duration::from_millis(500)), "uma rajada vira um aviso só");
+    }
+
+    #[test]
+    fn perfil_selecionado_e_pasta_de_perfis_avisam() {
+        // Mesmos alvos que `appearance_changes` usa para o perfil, em pastas de teste.
+        let dir = tmpdir("watch-perfil");
+        let state = dir.join("estado").join("profile");
+        let profiles = dir.join("profiles");
+        fs::create_dir_all(&profiles).unwrap();
+        fs::create_dir_all(state.parent().unwrap()).unwrap();
+        let mut rx = start(vec![
+            Target::File(state.clone()),
+            Target::Dir { path: profiles.clone(), ext: Some("conf") },
+        ]);
+
+        atomic_write(&state, "ilhas\n");
+        assert!(recv_within(&mut rx, Duration::from_secs(5)), "trocar o perfil avisa");
+        drain(&mut rx);
+
+        fs::write(profiles.join("ilhas.conf"), "[profile]\n").unwrap();
+        assert!(recv_within(&mut rx, Duration::from_secs(5)), "perfil novo na pasta avisa");
+        drain(&mut rx);
+
+        fs::write(profiles.join("notas.txt"), "x").unwrap();
+        assert!(!recv_within(&mut rx, Duration::from_millis(700)), "arquivo que não é .conf não avisa");
     }
 
     #[test]
