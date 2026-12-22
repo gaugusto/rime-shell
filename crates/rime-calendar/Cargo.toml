@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-rime-core = { workspace = true, features = ["iced"] }
+rime-core = { workspace = true, features = ["iced", "instance"] }
 iced = { workspace = true }
 # Sem o padrão de tema claro/escuro: as cores vêm do colors.conf, como nos outros programas.
 iced_layershell = { version = "0.19", default-features = false }

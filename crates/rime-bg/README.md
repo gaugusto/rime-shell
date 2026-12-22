@@ -26,8 +26,10 @@ layer-rule {
 
 ## Trocar o plano de fundo
 
-Edite `~/.config/rime-bg/rime-bg.conf` e salve: o arquivo é conferido a cada 2 s e relido
-quando muda. A imagem atual fica na tela até a nova estar pronta, sem piscar.
+Edite `~/.config/rime-bg/rime-bg.conf` e salve: o arquivo é observado pelo inotify (sem
+polling) e relido quando muda. Se ele for um link simbólico (dotfiles), o destino real
+também é observado. A imagem atual fica na tela até a nova estar pronta, sem
+piscar.
 
 As cores vêm da paleta (tema selecionado e `colors.conf`) e recarregam ao vivo: trocar o
 tema ou editar o `colors.conf` atualiza o fundo sem reiniciar. A sequência de imagens de
@@ -52,7 +54,14 @@ image = ~/.config/backgrounds/barco.jpg
   monitores aparecem em `niri msg outputs`.
 - Pastas: só os arquivos de imagem da própria pasta (sem subpastas), em ordem
   alfabética ou ao acaso. Formatos: PNG, JPEG, WebP, GIF (o primeiro quadro), BMP,
-  TIFF, TGA e QOI.
+  TIFF, TGA e QOI. Imagens novas entram na lista sem interromper a atual; se a atual
+  for removida, passa para a seguinte. Pasta que fica vazia mostra só a cor até chegar
+  uma imagem.
+- Um arquivo de imagem trocado no mesmo caminho (por exemplo, copiado por cima) é
+  mostrado de novo, com a mesma transição suave. Se ele ainda estiver sendo copiado e
+  não abrir, o aviso vai para a saída de erro e a próxima mudança tenta de novo.
+- Imagem configurada que não existe quando o programa inicia é ignorada, como sempre;
+  ela passa a valer quando o `.conf` for salvo de novo.
 - Um arquivo que não abre gera um aviso na saída de erro e o plano de fundo anterior
   continua.
 

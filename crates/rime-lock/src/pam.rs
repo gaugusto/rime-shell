@@ -8,6 +8,8 @@ use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::path::Path;
 use std::ptr;
 
+use crate::secret::{self, Secret};
+
 const PAM_SUCCESS: c_int = 0;
 const PAM_BUF_ERR: c_int = 5;
 const PAM_AUTH_ERR: c_int = 7;
@@ -63,34 +65,6 @@ pub enum Outcome {
     Error(String),
 }
 
-/// Senha que é apagada da memória ao sair de escopo.
-pub struct Secret(String);
-
-impl Secret {
-    pub fn new(s: String) -> Self {
-        Self(s)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl Drop for Secret {
-    fn drop(&mut self) {
-        wipe(&mut self.0);
-    }
-}
-
-/// Zera o conteúdo de uma `String` (o compilador não pode eliminar escritas voláteis).
-pub fn wipe(s: &mut String) {
-    // SAFETY: zeros são UTF-8 válido; a string é esvaziada logo depois.
-    for b in unsafe { s.as_mut_vec() }.iter_mut() {
-        unsafe { ptr::write_volatile(b, 0) };
-    }
-    s.clear();
-}
-
 /// Dados que a função de conversa recebe do PAM pelo `appdata_ptr`.
 struct ConvData<'a> {
     user: &'a CStr,
@@ -112,14 +86,12 @@ pub fn authenticate(service: &str, user: &str, password: &Secret) -> Outcome {
     let (Ok(c_service), Ok(c_user)) = (CString::new(service), CString::new(user)) else {
         return Outcome::Error("nome de serviço ou usuário inválido".into());
     };
-    let Ok(c_password) = CString::new(password.as_str()) else {
+    // Vista direta do buffer da senha (sem cópia). Sem nulo no meio, que a senha não aceita.
+    let Some(c_password) = password.as_cstr() else {
         return Outcome::Denied { messages: Vec::new() };
     };
-    // A CString da senha também é apagada no fim.
-    let c_password = WipeOnDrop(c_password.into_bytes_with_nul());
-    let password_cstr = CStr::from_bytes_with_nul(&c_password.0).expect("terminada em nulo");
 
-    let mut data = ConvData { user: &c_user, password: password_cstr, messages: Vec::new() };
+    let mut data = ConvData { user: &c_user, password: c_password, messages: Vec::new() };
     let conv = PamConv { conv: conversation, appdata_ptr: (&raw mut data).cast() };
     let mut handle: *mut PamHandle = ptr::null_mut();
 
@@ -147,16 +119,6 @@ pub fn authenticate(service: &str, user: &str, password: &Secret) -> Outcome {
     };
     unsafe { pam_end(handle, status) };
     outcome
-}
-
-struct WipeOnDrop(Vec<u8>);
-
-impl Drop for WipeOnDrop {
-    fn drop(&mut self) {
-        for b in self.0.iter_mut() {
-            unsafe { ptr::write_volatile(b, 0) };
-        }
-    }
 }
 
 /// Função de conversa: responde a senha às perguntas sem eco e o usuário às com eco;
@@ -208,13 +170,15 @@ unsafe extern "C" fn conversation(
     PAM_SUCCESS
 }
 
+/// Libera as respostas, zerando as senhas copiadas. A escrita é volátil: sem isso o
+/// compilador pode apagá-la por achar que a memória vai ser liberada logo depois.
 fn free_replies(replies: *mut PamResponse, n: usize) {
     for i in 0..n {
         let r = unsafe { (*replies.add(i)).resp };
         if !r.is_null() {
             unsafe {
                 let len = libc::strlen(r);
-                ptr::write_bytes(r, 0, len);
+                secret::zero_bytes(r.cast(), len);
                 libc::free(r.cast());
             }
         }
@@ -248,13 +212,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn wipe_clears() {
-        let mut s = String::from("segredo");
-        wipe(&mut s);
-        assert!(s.is_empty());
-    }
-
-    #[test]
     fn service_lookup() {
         assert!(!service_exists(""));
         assert!(!service_exists("../etc/passwd"));
@@ -270,12 +227,15 @@ mod tests {
 #[cfg(test)]
 mod pam_live {
     use super::*;
+    use crate::secret::Secret;
 
     /// Chama o PAM de verdade com um usuário inexistente (não afeta o faillock de ninguém).
     #[test]
     #[ignore = "usa o PAM do sistema"]
     fn unknown_user_is_denied() {
-        let out = authenticate("login", "rime-lock-usuario-inexistente", &Secret::new("x".into()));
+        let mut senha = Secret::new();
+        senha.push_str("x");
+        let out = authenticate("login", "rime-lock-usuario-inexistente", &senha);
         eprintln!("{out:?}");
         assert_ne!(out, Outcome::Success);
     }

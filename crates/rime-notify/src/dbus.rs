@@ -87,8 +87,62 @@ pub struct ServiceOptions {
     pub replace: bool,
 }
 
+/// Alocador dos ids das notificações.
+///
+/// O contador começa no segundo atual (segundos desde a época Unix, como `u32`). Assim, depois
+/// de um reinício os ids novos ficam acima dos antigos, e um app que ainda guarda um id de
+/// antes não substitui a notificação de outro. Os ids também ficam abaixo de `i32::MAX` até
+/// 2038, para clientes que leem o id com sinal. Sem relógio válido, começa em 1.
+struct Ids(AtomicU32);
+
+impl Ids {
+    fn new() -> Self {
+        let start = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| u32::try_from(d.as_secs()).ok())
+            .filter(|s| *s < i32::MAX as u32)
+            .unwrap_or(1);
+        Self::starting_at(start)
+    }
+
+    fn starting_at(next: u32) -> Self {
+        Self(AtomicU32::new(next))
+    }
+
+    /// Id da notificação: `replaces_id` se for > 0 (substituição); senão, um id novo.
+    ///
+    /// Uma substituição empurra o contador para depois do id recebido (sem recuar, porque
+    /// `max`). Nunca devolve 0. Quando `replaces_id` é `u32::MAX` não há como passar dele: o
+    /// contador fica como está, e o próximo id novo volta para 1 (o contador dá a volta).
+    fn allocate(&self, replaces_id: u32) -> u32 {
+        if replaces_id > 0 {
+            let after = replaces_id.checked_add(1);
+            let _ = self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| {
+                Some(match after {
+                    Some(after) => normalize(cur).max(after),
+                    None => cur,
+                })
+            });
+            return replaces_id;
+        }
+        let old = self.0.try_update(Ordering::Relaxed, Ordering::Relaxed, |cur| Some(successor(cur)));
+        normalize(old.unwrap_or_else(|v| v))
+    }
+}
+
+/// Valor que nunca é 0 (0 significa "nova notificação" na especificação).
+fn normalize(id: u32) -> u32 {
+    if id == 0 { 1 } else { id }
+}
+
+/// Próximo id novo depois de `id`, pulando 0 quando o contador dá a volta.
+fn successor(id: u32) -> u32 {
+    normalize(id).checked_add(1).unwrap_or(1)
+}
+
 struct Server {
-    next_id: AtomicU32,
+    ids: Ids,
     tx: mpsc::Sender<Event>,
 }
 
@@ -106,16 +160,7 @@ impl Server {
         hints: HashMap<String, OwnedValue>,
         expire_timeout: i32,
     ) -> u32 {
-        let id = if replaces_id > 0 {
-            replaces_id
-        } else {
-            // 0 é reservado (significa "nova notificação").
-            let mut id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            if id == 0 {
-                id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            }
-            id
-        };
+        let id = self.ids.allocate(replaces_id);
         let n = Notification::from_dbus(id, app_name, app_icon, summary, body, actions, &hints, expire_timeout);
         let _ = self.tx.clone().send(Event::Notify(Box::new(n))).await;
         id
@@ -205,7 +250,7 @@ impl Control {
 pub fn service(options: &ServiceOptions) -> impl Stream<Item = Event> + use<> {
     let replace = options.replace;
     iced::stream::channel(64, async move |mut output: mpsc::Sender<Event>| {
-        let server = Server { next_id: AtomicU32::new(1), tx: output.clone() };
+        let server = Server { ids: Ids::new(), tx: output.clone() };
         let control = Control { tx: output.clone() };
         let result = zbus::connection::Builder::session()
             .name(BUS_NAME)
@@ -278,4 +323,69 @@ pub fn send_command(command: Command) -> Result<(), String> {
                 e => e.to_string(),
             })
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn substituicao_nao_colide_com_id_novo() {
+        // Caso reproduzido: Notify com replaces_id=5 e depois três novas recebiam 3, 4 e 5.
+        let ids = Ids::starting_at(1);
+        assert_eq!(ids.allocate(5), 5);
+        assert_eq!([ids.allocate(0), ids.allocate(0), ids.allocate(0)], [6, 7, 8]);
+    }
+
+    #[test]
+    fn replaces_menor_que_o_contador_nao_recua() {
+        let ids = Ids::starting_at(100);
+        assert_eq!(ids.allocate(5), 5);
+        assert_eq!(ids.allocate(0), 100);
+        assert_eq!(ids.allocate(50), 50);
+        assert_eq!(ids.allocate(0), 101);
+    }
+
+    #[test]
+    fn replaces_u32_max() {
+        let ids = Ids::starting_at(1);
+        assert_eq!(ids.allocate(u32::MAX), u32::MAX);
+        // Não há id depois de u32::MAX: o contador continua e nunca devolve 0.
+        assert_ne!(ids.allocate(0), 0);
+    }
+
+    #[test]
+    fn volta_do_contador_sem_zero() {
+        let ids = Ids::starting_at(u32::MAX - 1);
+        assert_eq!(ids.allocate(0), u32::MAX - 1);
+        assert_eq!(ids.allocate(0), u32::MAX);
+        assert_eq!(ids.allocate(0), 1);
+        assert_eq!(ids.allocate(0), 2);
+        assert_eq!(Ids::starting_at(0).allocate(0), 1);
+    }
+
+    #[test]
+    fn ids_novos_distintos_com_varias_threads() {
+        let ids = Ids::starting_at(1000);
+        let mut todos: Vec<u32> = std::thread::scope(|s| {
+            let handles: Vec<_> = (0..8)
+                .map(|_| {
+                    let ids = &ids;
+                    s.spawn(move || (0..500).map(|_| ids.allocate(0)).collect::<Vec<_>>())
+                })
+                .collect();
+            handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(todos.len(), 4000);
+        assert!(todos.iter().all(|id| *id != 0));
+        todos.sort_unstable();
+        todos.dedup();
+        assert_eq!(todos.len(), 4000);
+    }
+
+    #[test]
+    fn comeca_no_relogio() {
+        let id = Ids::new().allocate(0);
+        assert!(id > 1_000_000_000 && id < i32::MAX as u32, "{id}");
+    }
 }

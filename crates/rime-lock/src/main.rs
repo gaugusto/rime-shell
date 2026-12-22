@@ -9,9 +9,10 @@ mod background;
 mod caps;
 mod daemon;
 mod pam;
+mod secret;
 mod style;
 
-use std::io::Write;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 use app::App;
@@ -45,6 +46,16 @@ CONFIGURAÇÃO:
 {}",
         rime_core::cli::COMMON_HELP
     )
+}
+
+/// Marca o processo como não dumpável (`PR_SET_DUMPABLE`): o kernel não grava core dump
+/// dele, e processos do mesmo usuário não conseguem ler sua memória por `ptrace` ou
+/// `/proc/<pid>/mem`. Efeito colateral: `/proc/self/*` passa a pertencer a root; o
+/// programa não lê esses arquivos.
+fn impede_core_dump() -> io::Result<()> {
+    // SAFETY: prctl sem ponteiros; os argumentos extras são ignorados para esta opção.
+    let rc = unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong) };
+    if rc == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
 }
 
 fn main() -> ExitCode {
@@ -85,6 +96,12 @@ fn main() -> ExitCode {
         eprintln!("{PROGRAM}: não foi possível descobrir o usuário atual; a tela não foi bloqueada");
         return ExitCode::FAILURE;
     };
+
+    // Antes de a senha existir: sem core dump e sem ptrace de outros processos do usuário
+    // que leiam a memória. O fork do --daemonize herda a flag, então vale para o filho também.
+    if let Err(e) = impede_core_dump() {
+        eprintln!("{PROGRAM}: aviso: não foi possível impedir o core dump da senha: {e}");
+    }
 
     // Antes de qualquer thread (o iced cria várias): dividir o processo só é seguro aqui.
     let notifier = if daemonize {
@@ -155,5 +172,23 @@ fn main() -> ExitCode {
             eprintln!("{PROGRAM}: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lê e restaura a flag do próprio processo de testes, para não afetar os outros testes.
+    #[test]
+    fn dumpable_is_cleared() {
+        // SAFETY: consulta da flag; sem ponteiros.
+        let antes = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+        impede_core_dump().expect("prctl");
+        let depois = unsafe { libc::prctl(libc::PR_GET_DUMPABLE, 0, 0, 0, 0) };
+        if antes == 1 {
+            unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 1 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong, 0 as libc::c_ulong) };
+        }
+        assert_eq!(depois, 0);
     }
 }

@@ -15,22 +15,29 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use iced::futures::{Stream, StreamExt};
 use iced::widget::image::Handle;
 use iced::widget::{Space, container, image, stack};
 use iced::{Element, Length, Subscription, Task};
 use iced_layershell::reexport::{Anchor, IcedId, KeyboardInteractivity, Layer, NewLayerShellSettings, OutputOption};
 use iced_layershell::to_layer_message;
+use rime_core::watch::Target;
 
 use crate::config::Config;
 use crate::niri;
 use crate::source::Source;
 
-/// De quanto em quanto tempo o `.conf` do rime-bg é conferido. As cores (tema e
-/// `colors.conf`) não entram aqui: chegam pelo aviso `palette_changes` (inotify).
-const WATCH: Duration = Duration::from_secs(2);
-
 /// Quanto tempo a imagem anterior fica por baixo da nova (envio à GPU em andamento).
 const OVERLAP: Duration = Duration::from_secs(3);
+
+/// Data de modificação e tamanho de um arquivo de imagem. Muda quando ele é substituído,
+/// mesmo no mesmo caminho: é o que decide se a decodificação ainda vale.
+type Stamp = (SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
 
 /// Imagem na tela de um monitor.
 struct Shown {
@@ -46,12 +53,15 @@ pub enum Message {
     Niri(niri::Event),
     /// Confere se é hora de trocar a imagem das pastas.
     Rotate,
-    /// Confere se a configuração mudou no disco.
-    CheckConfig,
+    /// O `.conf` mudou no disco. `initial` é o aviso que sai logo depois de armar o
+    /// observador: relê sem avisar se nada mudou.
+    ConfigChanged { initial: bool },
+    /// Um arquivo ou pasta de imagens mudou: relê as pastas e confere as imagens.
+    ImagesChanged,
     /// O tema ou o `colors.conf` mudou: recarrega a paleta e a configuração.
     PaletteChanged,
-    /// Imagem decodificada (ou o erro).
-    Decoded(PathBuf, Result<Handle, String>),
+    /// Imagem decodificada (ou o erro), lida com o `Stamp` que tinha ao começar.
+    Decoded(PathBuf, Option<Stamp>, Result<Handle, String>),
     /// Uma superfície foi fechada pelo layershellev (o monitor sumiu).
     WindowClosed(IcedId),
 }
@@ -65,28 +75,26 @@ pub struct App {
     config: Config,
     /// `--config`, se usado (senão o arquivo padrão do programa).
     custom: Option<PathBuf>,
-    stamps: Vec<Option<SystemTime>>,
     outputs: Vec<String>,
     /// Tamanho físico dos monitores que o informam.
     sizes: HashMap<String, (u32, u32)>,
-    /// Último pedido de cópia para o rime-lock (imagem, tamanho).
-    lock_cache: Option<(PathBuf, (u32, u32))>,
+    /// Último pedido de cópia para o rime-lock (imagem, tamanho, data e tamanho do arquivo).
+    lock_cache: Option<(PathBuf, (u32, u32), Option<Stamp>)>,
     surfaces: Vec<Surface>,
     sources: HashMap<String, Source>,
     /// Imagem na tela de cada monitor.
     shown: HashMap<String, Shown>,
-    /// Imagens decodificadas que algum monitor usa.
-    images: HashMap<PathBuf, Handle>,
-    /// Em decodificação.
-    pending: HashSet<PathBuf>,
+    /// Imagens decodificadas que algum monitor usa, com o `Stamp` do arquivo lido.
+    images: HashMap<PathBuf, (Option<Stamp>, Handle)>,
+    /// Em decodificação (com o `Stamp` que tinha ao começar).
+    pending: HashSet<(PathBuf, Option<Stamp>)>,
     last_error: Option<String>,
 }
 
 impl App {
     pub fn new(config: Config, custom: Option<PathBuf>) -> Self {
-        let mut app = Self {
+        Self {
             config,
-            stamps: Vec::new(),
             custom,
             outputs: Vec::new(),
             sizes: HashMap::new(),
@@ -97,32 +105,32 @@ impl App {
             images: HashMap::new(),
             pending: HashSet::new(),
             last_error: None,
-        };
-        app.stamps = app.read_stamps();
-        app
+        }
     }
 
     pub fn namespace() -> String {
         crate::PROGRAM.to_string()
     }
 
-    /// Arquivos conferidos por polling: só o `.conf` do programa (a paleta é observada
-    /// pelo inotify, em `palette_changes`).
-    fn watched(&self) -> Vec<PathBuf> {
-        self.custom.clone().or_else(|| rime_core::paths::program_conf(crate::PROGRAM)).into_iter().collect()
-    }
-
-    fn read_stamps(&self) -> Vec<Option<SystemTime>> {
-        self.watched().iter().map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).collect()
+    /// O `.conf` do programa (ou o de `--config`).
+    fn conf_path(&self) -> Option<PathBuf> {
+        self.custom.clone().or_else(|| rime_core::paths::program_conf(crate::PROGRAM))
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
         let mut subs = vec![
             Subscription::run(niri::events).map(Message::Niri),
             iced::window::close_events().map(Message::WindowClosed),
-            iced::time::every(WATCH).map(|_| Message::CheckConfig),
             Subscription::run(rime_core::watch::palette_changes).map(|()| Message::PaletteChanged),
         ];
+        // A identidade de cada assinatura inclui o caminho: ela é refeita só quando ele muda.
+        if let Some(conf) = self.conf_path() {
+            subs.push(Subscription::run_with(ConfFile(conf), config_changes));
+        }
+        let images = ImageSet(image_targets(&self.config));
+        if !images.0.is_empty() {
+            subs.push(Subscription::run_with(images, image_changes));
+        }
         if self.sources.values().any(|s| s.len() > 1) || self.shown.values().any(|s| s.previous.is_some()) {
             subs.push(iced::time::every(Duration::from_secs(1)).map(|_| Message::Rotate));
         }
@@ -159,18 +167,19 @@ impl App {
                 }
                 if changed { self.request_images() } else { Task::none() }
             }
-            Message::CheckConfig => {
-                let stamps = self.read_stamps();
-                if stamps != self.stamps {
-                    self.stamps = stamps;
-                    if self.reload() {
-                        return self.request_images();
-                    }
+            Message::ConfigChanged { initial } => {
+                if self.reload(!initial) { self.request_images() } else { Task::none() }
+            }
+            Message::ImagesChanged => {
+                // As pastas são relidas (mantendo a imagem atual); os arquivos trocados no
+                // lugar são vistos pelo `Stamp` em `request_images`.
+                for source in self.sources.values_mut() {
+                    source.refresh();
                 }
-                Task::none()
+                self.request_images()
             }
             Message::PaletteChanged => {
-                if self.reload() { self.request_images() } else { Task::none() }
+                if self.reload(true) { self.request_images() } else { Task::none() }
             }
             Message::WindowClosed(id) => {
                 // Fechamentos pedidos pelo próprio app (RemoveWindow) já tiraram o id de
@@ -187,13 +196,19 @@ impl App {
                 // Recria o fundo se o niri ainda listar o monitor.
                 self.sync()
             }
-            Message::Decoded(path, result) => {
-                self.pending.remove(&path);
+            Message::Decoded(path, st, result) => {
+                self.pending.remove(&(path.clone(), st));
                 match result {
-                    Ok(handle) => {
-                        self.images.insert(path, handle);
+                    Ok(handle) if stamp(&path) == st => {
+                        self.images.insert(path, (st, handle));
                         self.apply_images();
                     }
+                    // O arquivo mudou durante a decodificação: este resultado é de outra versão.
+                    // Pede a nova aqui, porque a mudança pode ter sido só de metadados (touch,
+                    // cp -p), que o filtro do watch ignora. Com o arquivo estável, a nova
+                    // versão bate com o Stamp e não há novo pedido.
+                    Ok(_) => return self.request_images(),
+                    // Arquivo ainda sendo copiado: o próximo evento tenta de novo.
                     Err(e) => eprintln!("{}: não foi possível abrir {}: {e}", crate::PROGRAM, path.display()),
                 }
                 Task::none()
@@ -204,10 +219,14 @@ impl App {
     }
 
     /// Relê a configuração do disco e recomeça as imagens dos monitores. Devolve se mudou.
-    fn reload(&mut self) -> bool {
+    /// Os avisos do `.conf` saem se `verbose` ou se a configuração mudou (sem isso, o aviso
+    /// inicial repetiria os avisos do arranque).
+    fn reload(&mut self, verbose: bool) -> bool {
         let mut loaded = rime_core::load(crate::PROGRAM, crate::DEFAULT_CONF, self.custom.as_deref());
         let config = Config::from_conf(&loaded.conf, &loaded.palette, &mut loaded.diagnostics);
-        loaded.diagnostics.flush();
+        if verbose || config != self.config {
+            loaded.diagnostics.flush();
+        }
         if config != self.config {
             eprintln!("{}: configuração relida", crate::PROGRAM);
             let old = std::mem::replace(&mut self.config, config);
@@ -224,16 +243,18 @@ impl App {
         false
     }
 
-    /// Mostra as imagens já decodificadas e pede as que faltam.
+    /// Mostra as imagens já decodificadas e pede as que faltam. Uma imagem é pedida de novo
+    /// quando o arquivo mudou (outro `Stamp`); a versão antiga continua na tela até a nova.
     fn request_images(&mut self) -> Task<Message> {
         self.apply_images();
         let wanted: HashSet<PathBuf> = self.sources.values().filter_map(|s| s.current().map(PathBuf::from)).collect();
         let mut tasks = Vec::new();
         for path in wanted {
-            if self.images.contains_key(&path) || !self.pending.insert(path.clone()) {
+            let st = stamp(&path);
+            if self.images.get(&path).is_some_and(|(s, _)| *s == st) || !self.pending.insert((path.clone(), st)) {
                 continue;
             }
-            tasks.push(Task::perform(decode(path.clone()), move |r| Message::Decoded(path.clone(), r)));
+            tasks.push(Task::perform(decode(path.clone()), move |r| Message::Decoded(path.clone(), st, r)));
         }
         Task::batch(tasks)
     }
@@ -244,7 +265,7 @@ impl App {
         for (output, source) in &self.sources {
             match source.current() {
                 Some(path) => {
-                    if let Some(handle) = self.images.get(path) {
+                    if let Some((_, handle)) = self.images.get(path) {
                         match self.shown.get_mut(output) {
                             Some(shown) if shown.current.id() == handle.id() => {}
                             Some(shown) => {
@@ -278,7 +299,8 @@ impl App {
     }
 
     /// Gera, numa thread, a cópia pronta da imagem do primeiro monitor (em ordem de nome)
-    /// para o rime-lock, no tamanho do maior monitor, se ela ainda não existe.
+    /// para o rime-lock, no tamanho do maior monitor, se ela ainda não existe ou se o
+    /// arquivo mudou (`read_lock_cache` confere a data e o tamanho da origem).
     fn update_lock_cache(&mut self, entries: &[(String, PathBuf)]) {
         let Some((_, path)) = entries.iter().min_by(|a, b| a.0.cmp(&b.0)) else { return };
         let known = self.outputs.iter().filter_map(|o| self.sizes.get(o));
@@ -289,7 +311,8 @@ impl App {
         };
         // Mesmo caminho que vai para `current` (que o rime-lock lê).
         let path = std::path::absolute(path).unwrap_or_else(|_| path.clone());
-        let wanted = (path.clone(), size);
+        // Com o `Stamp`: se o arquivo for substituído no mesmo caminho, a cópia é refeita.
+        let wanted = (path.clone(), size, stamp(&path));
         if self.lock_cache.as_ref() == Some(&wanted) {
             return;
         }
@@ -367,6 +390,39 @@ impl App {
     }
 }
 
+/// Os caminhos observados pelo rime-bg: a pasta ou o arquivo de imagem de cada monitor (e do
+/// padrão). Ordenados e sem repetição, para que a identidade da assinatura só mude quando a
+/// lista muda.
+#[derive(Hash)]
+struct ImageSet(Vec<Target>);
+
+fn image_targets(config: &Config) -> Vec<Target> {
+    let mut targets: Vec<Target> = std::iter::once(&config.default)
+        .chain(config.outputs.iter().map(|(_, look)| look))
+        .filter_map(|look| look.image.as_ref())
+        .map(|p| if p.is_dir() { Target::Dir { path: p.clone(), ext: None } } else { Target::File(p.clone()) })
+        .collect();
+    targets.sort();
+    targets.dedup();
+    targets
+}
+
+/// O `.conf` observado (o caminho na identidade da assinatura).
+#[derive(Hash)]
+struct ConfFile(PathBuf);
+
+/// Avisos do `.conf`: o primeiro (logo após armar) é marcado como `initial`.
+fn config_changes(file: &ConfFile) -> impl Stream<Item = Message> + use<> {
+    rime_core::watch::paths_changes(vec![Target::File(file.0.clone())])
+        .enumerate()
+        .map(|(i, ())| Message::ConfigChanged { initial: i == 0 })
+}
+
+/// Avisos das imagens (pastas e arquivos).
+fn image_changes(set: &ImageSet) -> impl Stream<Item = Message> + use<> {
+    rime_core::watch::paths_changes(set.0.clone()).map(|()| Message::ImagesChanged)
+}
+
 /// Decodifica numa thread (imagens grandes levam tempo, sobretudo sem `--release`).
 async fn decode(path: PathBuf) -> Result<Handle, String> {
     let (tx, rx) = iced::futures::channel::oneshot::channel();
@@ -413,5 +469,68 @@ fn layer_settings(output: &str) -> NewLayerShellSettings {
         // Cliques e rolagem passam direto: o fundo não captura nada.
         events_transparent: true,
         namespace: Some(crate::PROGRAM.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Mode, Order};
+
+    fn look(image: Option<PathBuf>) -> crate::config::Look {
+        crate::config::Look {
+            image,
+            mode: Mode::Fill,
+            color: iced::Color::BLACK,
+            interval: Duration::ZERO,
+            order: Order::Sequential,
+        }
+    }
+
+    #[test]
+    fn image_targets_are_folders_files_sorted_and_unique() {
+        let dir = std::env::temp_dir().join(format!("rime-bg-app-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("um.png");
+        std::fs::write(&file, b"x").unwrap();
+
+        // Sem imagem nenhuma: nada a observar.
+        let vazio = Config { default: look(None), outputs: Vec::new() };
+        assert!(image_targets(&vazio).is_empty());
+
+        // O padrão é uma pasta e DP-1 usa a mesma: uma entrada só. DP-2 usa um arquivo.
+        let config = Config {
+            default: look(Some(dir.clone())),
+            outputs: vec![
+                ("DP-1".into(), look(Some(dir.clone()))),
+                ("DP-2".into(), look(Some(file.clone()))),
+            ],
+        };
+        let targets = image_targets(&config);
+        assert_eq!(targets.len(), 2);
+        assert!(targets.contains(&Target::Dir { path: dir.clone(), ext: None }));
+        assert!(targets.contains(&Target::File(file.clone())));
+
+        // Um caminho que não existe (não deveria chegar aqui, mas) vira arquivo.
+        let config = Config { default: look(Some(dir.join("nao-existe"))), outputs: Vec::new() };
+        assert_eq!(image_targets(&config), vec![Target::File(dir.join("nao-existe"))]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stamp_changes_when_file_is_replaced() {
+        let dir = std::env::temp_dir().join(format!("rime-bg-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.png");
+        assert_eq!(stamp(&file), None, "arquivo ausente não tem data");
+        std::fs::write(&file, b"antes").unwrap();
+        let antes = stamp(&file);
+        assert!(antes.is_some());
+        assert_eq!(stamp(&file), antes, "sem mudança, a data é a mesma");
+        std::fs::write(&file, b"depois, com outro tamanho").unwrap();
+        assert_ne!(stamp(&file), antes, "substituir o arquivo muda a data ou o tamanho");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

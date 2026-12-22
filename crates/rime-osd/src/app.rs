@@ -20,7 +20,6 @@ use crate::config::{Outputs, Position, Settings};
 use crate::dbus::{self, Command};
 use crate::icons::Icons;
 use crate::monitors;
-use crate::niri;
 use crate::volume;
 use crate::PROGRAM;
 
@@ -58,10 +57,12 @@ pub struct Plan {
 }
 
 /// O que o OSD mostra.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+///
+/// `Brightness` guarda a saída cujo valor aparece, para corrigir a porcentagem se a escrita falhar.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Shown {
     Volume { percent: u32, muted: bool },
-    Brightness(u32),
+    Brightness { output: String, percent: u32 },
 }
 
 pub struct App {
@@ -156,6 +157,19 @@ impl App {
             }
             Message::Dbus(dbus::Event::Command(Command::Step(delta, target))) => self.brightness_step(delta, &target),
             Message::Dbus(dbus::Event::Command(Command::Set(percent, target))) => self.set_brightness(percent, &target),
+            Message::Source(Source::Brightness(brightness::Event::Failed { output, target, actual })) => {
+                // Só volta o nível se a saída ainda está no alvo que falhou; um pedido mais novo fica.
+                let Some(next) = brightness::revert(&self.levels, &output, target, actual) else { return Task::none() };
+                self.levels = next;
+                dbus::set_brightness_state(&self.levels);
+                // Se o OSD mostra o brilho dessa saída, corrige o número sem reiniciar o tempo.
+                if let Some(Shown::Brightness { output: shown, percent }) = &mut self.shown
+                    && *shown == output
+                {
+                    *percent = actual;
+                }
+                Task::none()
+            }
             Message::Dbus(dbus::Event::Failed(msg)) => {
                 eprintln!("{PROGRAM}: {msg}");
                 std::process::exit(1);
@@ -201,7 +215,7 @@ impl App {
     /// Saídas do alvo, com o aviso de foco sem monitor casado registrado uma vez. `None` (com
     /// aviso no log) se não há nada a escolher.
     fn chosen_outputs(&mut self, target: &Target) -> Option<Vec<String>> {
-        let focused = niri::focused_output();
+        let focused = rime_core::niri::focused_output();
         match brightness::choose(&self.levels, target, focused.as_deref()) {
             Ok(chosen) => {
                 if let Some(note) = chosen.note.filter(|_| !self.fallback_warned) {
@@ -228,10 +242,10 @@ impl App {
         if !self.settings.brightness.show {
             return Task::none();
         }
-        let focused = niri::focused_output();
+        let focused = rime_core::niri::focused_output();
         let place = brightness::place(&self.levels, target, focused.as_deref());
         let value = brightness::reading(&self.levels, target, focused.as_deref()).unwrap_or(0);
-        self.show(Shown::Brightness(value), place)
+        self.show(Shown::Brightness { output: place.clone().unwrap_or_default(), percent: value }, place)
     }
 
     /// Mostra `shown` numa superfície na saída `place` (`None` = a padrão: a do `.conf` ou a
@@ -299,14 +313,14 @@ impl App {
     /// a que tem o foco no niri.
     fn output(&self, place: Option<&str>) -> OutputOption {
         let name = place.map(str::to_string).or_else(|| self.settings.monitor.clone());
-        match name.or_else(niri::focused_output) {
+        match name.or_else(rime_core::niri::focused_output) {
             Some(name) => OutputOption::OutputName(name),
             None => OutputOption::Active,
         }
     }
 
     pub fn view(&self, _window: IcedId) -> Element<'_, Message> {
-        let Some(shown) = self.shown else {
+        let Some(shown) = self.shown.clone() else {
             return Space::new().into();
         };
         let s = &self.settings;
@@ -316,7 +330,7 @@ impl App {
                 let label = if muted { "mudo".to_string() } else { format!("{percent}%") };
                 (self.icons.volume(icon), percent, muted, label)
             }
-            Shown::Brightness(percent) => (self.icons.sun(), percent, false, format!("{percent}%")),
+            Shown::Brightness { percent, .. } => (self.icons.sun(), percent, false, format!("{percent}%")),
         };
         let color = if muted { s.volume.muted } else { s.window.foreground };
         let symbol = svg(handle.clone())

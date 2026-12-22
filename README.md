@@ -36,6 +36,7 @@ rime-shell/
 vendor/iced_layershell/        cópia com correção (veja vendor/README.md)
 vendor/iced_sessionlock/       cópia com a mesma correção
 vendor/sessionlockev/          cópia com os eventos locked/finished do bloqueio
+vendor/layershellev/           cópia que espera o nome do output antes de criar a superfície
 ```
 
 Cada programa embute o seu `.conf` padrão (`crates/<programa>/<programa>.conf`), que é ao mesmo tempo a documentação das opções e a referência para detectar chaves desconhecidas.
@@ -101,6 +102,9 @@ cargo install --path crates/rime-launcher   # um programa em ~/.cargo/bin
 cargo test --workspace && cargo clippy --workspace --all-targets
 ```
 
+O GitHub Actions (`.github/workflows/ci.yml`) roda testes, clippy (com `-D warnings`) e `cargo audit`
+em jobs separados, a cada push na `main` e a cada pull request.
+
 ## Iniciar com a sessão
 
 Os programas que ficam rodando (rime-notify, rime-bar, rime-idle, rime-bg e rime-osd) têm unidades
@@ -149,7 +153,7 @@ journalctl --user -u rime-idle -f           # avisos e erros
 
 MIT (veja [`LICENSE`](LICENSE)).
 
-As cópias em `vendor/` (iced_layershell, iced_sessionlock e sessionlockev) vêm do
+As cópias em `vendor/` (iced_layershell, iced_sessionlock, sessionlockev e layershellev) vêm do
 projeto [waycrate/exwlshelleventloop](https://github.com/waycrate/exwlshelleventloop),
 também MIT, com o aviso de copyright original em
 [`vendor/LICENSE-exwlshelleventloop`](vendor/LICENSE-exwlshelleventloop). As correções

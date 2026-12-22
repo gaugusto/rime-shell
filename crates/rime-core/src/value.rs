@@ -2,6 +2,10 @@
 
 use std::time::Duration;
 
+/// Teto de uma duração: cem anos em segundos. O `Instant` guarda segundos em i64, então um
+/// valor perto do limite do `Duration` (u64) estoura ao somar ao relógio (`now() + d`).
+const TETO_SEGUNDOS: f64 = 3_153_600_000.0;
+
 /// Número não negativo, com `px` opcional: `12`, `12px`, `1.5`.
 pub fn length(v: &str) -> Result<f32, String> {
     let v = v.trim();
@@ -38,10 +42,21 @@ pub fn boolean(v: &str) -> Result<bool, String> {
 }
 
 /// Duração: `500ms`, `30s`, `5m`, `1h`, combinações (`1m30s`) ou número puro em segundos.
+/// Valores que não cabem em `Duration` (ou NaN, ou negativos) viram erro, nunca pânico.
 pub fn duration(v: &str) -> Result<Duration, String> {
+    const GRANDE: &str = "duração grande demais";
     let v = v.trim();
     if let Ok(secs) = v.parse::<f64>() {
-        return (secs >= 0.0).then(|| Duration::from_secs_f64(secs)).ok_or_else(|| "duração negativa".into());
+        if secs.is_nan() {
+            return Err("duração inválida (ex.: 30s, 5m, 1m30s)".into());
+        }
+        if secs < 0.0 {
+            return Err("duração negativa".into());
+        }
+        if secs > TETO_SEGUNDOS {
+            return Err(GRANDE.into());
+        }
+        return Ok(Duration::from_secs_f64(secs));
     }
     let mut total = Duration::ZERO;
     let mut num = String::new();
@@ -71,7 +86,14 @@ pub fn duration(v: &str) -> Result<Duration, String> {
             "m" => n * 60.0,
             _ => n * 3600.0,
         };
-        total += Duration::from_secs_f64(secs);
+        // `inf` também cai aqui, antes de `from_secs_f64` (que entraria em pânico).
+        if secs > TETO_SEGUNDOS {
+            return Err(GRANDE.to_string());
+        }
+        total = total
+            .checked_add(Duration::from_secs_f64(secs))
+            .filter(|t| t.as_secs_f64() <= TETO_SEGUNDOS)
+            .ok_or_else(|| GRANDE.to_string())?;
         any = true;
     }
     if !num.is_empty() || !any {
@@ -119,6 +141,48 @@ mod tests {
         assert_eq!(duration("15").unwrap(), Duration::from_secs(15));
         assert!(duration("5x").is_err());
         assert!(duration("5m3").is_err());
+    }
+
+    #[test]
+    fn teto_de_cem_anos() {
+        let teto = Duration::from_secs(3_153_600_000);
+        for v in ["3153600000", "3153600000s", "1000000000s1000000000s1153600000s", "52560000m", "876000h"] {
+            assert_eq!(duration(v), Ok(teto), "valor {v}");
+        }
+        for v in ["3153600001", "3153600001s", "1e19", "10000000000000000000s", "3000000000s1000000000s"] {
+            assert_eq!(duration(v), Err("duração grande demais".into()), "valor {v}");
+        }
+        // Somar ao relógio não pode entrar em pânico.
+        let _ = std::time::Instant::now() + duration("3153600000s").unwrap();
+    }
+
+    #[test]
+    fn duracao_absurda_vira_erro_sem_panico() {
+        for v in ["inf", "infinity", "1e30", "99999999999999999999999h", "1e400", "9".repeat(400).as_str()] {
+            assert_eq!(duration(v), Err("duração grande demais".into()), "valor {v}");
+        }
+        // Dois termos que cabem sozinhos, mas a soma estoura Duration (u64 de segundos).
+        assert_eq!(
+            duration("10000000000000000000s10000000000000000000s"),
+            Err("duração grande demais".into())
+        );
+    }
+
+    #[test]
+    fn duracao_negativa_e_nan() {
+        assert_eq!(duration("-5"), Err("duração negativa".into()));
+        assert_eq!(duration("-inf"), Err("duração negativa".into()));
+        assert!(duration("nan").is_err());
+        assert!(duration("NaN").is_err());
+        assert_eq!(duration("0"), Ok(Duration::ZERO));
+    }
+
+    #[test]
+    fn duracoes_validas_continuam_iguais() {
+        assert_eq!(duration("1.5"), Ok(Duration::from_millis(1500)));
+        assert_eq!(duration("1h30m"), Ok(Duration::from_secs(5400)));
+        assert_eq!(duration("1m30s500ms"), Ok(Duration::from_millis(90_500)));
+        assert_eq!(duration(" 2m "), Ok(Duration::from_secs(120)));
     }
 
     #[test]

@@ -104,6 +104,11 @@ pub struct App {
 
 impl App {
     pub fn new(settings: Settings, options: ServiceOptions, conf: Conf, warned: Vec<String>) -> Self {
+        Self::with_dnd(settings, options, conf, warned, crate::dnd::load())
+    }
+
+    /// Como `new`, com o estado do "não perturbe" dado (sem ler o disco).
+    fn with_dnd(settings: Settings, options: ServiceOptions, conf: Conf, warned: Vec<String>, dnd: bool) -> Self {
         let icons = settings.icons.then(IconFinder::new);
         let history = History::new(settings.center.history);
         Self {
@@ -118,7 +123,7 @@ impl App {
             history,
             alive: HashSet::new(),
             center: None,
-            dnd: crate::dnd::load(),
+            dnd,
         }
     }
 
@@ -247,33 +252,51 @@ impl App {
     }
 
     fn notify(&mut self, n: Notification) -> Task<Message> {
+        let (closed, task) = self.store(n);
+        Task::batch(
+            std::iter::once(task).chain(closed.into_iter().map(|id| self.signal_closed(id, CloseReason::Expired))),
+        )
+    }
+
+    /// Parte que muda o estado: guarda a notificação (histórico, popup ou fila). Devolve os ids
+    /// que saíram de `alive` e precisam de `NotificationClosed` (quem chama envia os sinais),
+    /// junto com a tarefa da interface. Cada id sai de `alive` uma vez, então sai uma vez.
+    fn store(&mut self, n: Notification) -> (Vec<u32>, Task<Message>) {
+        let mut closed = Vec::new();
         let mut tasks = Vec::new();
         // Saíram do histórico (substituídas pela tag ou além do limite): as que não estão na
-        // tela nem na fila deixam de existir para o app.
+        // tela nem na fila deixam de existir para o app. As visíveis são tratadas ao trocar o
+        // popup ou o item da fila (em `notify_popup`).
         let removed = self.history.record(n.clone(), chrono::Local::now(), self.load_icon(&n));
         for id in removed {
             let visible = self.popups.iter().any(|p| p.n.id == id) || self.queue.iter().any(|q| q.id == id);
             if !visible && self.alive.remove(&id) {
-                tasks.push(self.signal_closed(id, CloseReason::Expired));
+                closed.push(id);
             }
         }
         tasks.push(self.changed());
         let quiet = self.dnd && !(self.settings.dnd_critical && n.urgency == Urgency::Critical);
         if (self.center.is_some() || quiet) && !n.transient {
             self.alive.insert(n.id);
-            return Task::batch(tasks);
+            return (closed, Task::batch(tasks));
         }
         if quiet {
             // Transient no "não perturbe": não aparece nem fica no histórico.
-            tasks.push(self.signal_closed(n.id, CloseReason::Expired));
-            return Task::batch(tasks);
+            closed.push(n.id);
+            return (closed, Task::batch(tasks));
         }
-        tasks.push(self.notify_popup(n));
-        Task::batch(tasks)
+        let (replaced, task) = self.notify_popup(n);
+        closed.extend(replaced);
+        tasks.push(task);
+        (closed, Task::batch(tasks))
     }
 
-    fn notify_popup(&mut self, n: Notification) -> Task<Message> {
+    /// Mostra o popup, ou põe na fila se a pilha está cheia. Uma substituição (mesmo id ou mesma
+    /// tag do mesmo app) troca o popup ou o item da fila. Devolve os ids substituídos que
+    /// deixaram de estar vivos.
+    fn notify_popup(&mut self, n: Notification) -> (Vec<u32>, Task<Message>) {
         self.alive.insert(n.id);
+        let mut replaced = Vec::new();
         // Substituição: mesmo id (replaces_id) ou mesma tag do mesmo app.
         let same = |o: &Notification| {
             o.id == n.id || (n.stack_tag.is_some() && o.stack_tag == n.stack_tag && o.app_name == n.app_name)
@@ -282,10 +305,11 @@ impl App {
             let icon = self.load_icon(&n);
             let height = measure(&n, &self.settings, icon.is_some());
             let deadline = self.deadline_for(&n);
-            let p = &mut self.popups[i];
-            if p.n.id != n.id {
-                self.alive.remove(&p.n.id);
+            let old = self.popups[i].n.id;
+            if old != n.id && self.alive.remove(&old) {
+                replaced.push(old);
             }
+            let p = &mut self.popups[i];
             p.n = n;
             p.icon = icon;
             p.deadline = deadline;
@@ -294,20 +318,22 @@ impl App {
                 p.height = height;
                 Task::done(Message::SizeChange { id: p.surface, size: (self.settings.width as u32, height) })
             });
-            return Task::batch(resize.into_iter().chain([self.restack()]));
+            let task = Task::batch(resize.into_iter().chain([self.restack()]));
+            return (replaced, task);
         }
         if let Some(q) = self.queue.iter_mut().find(|q| same(q)) {
-            if q.id != n.id {
-                self.alive.remove(&q.id);
+            let old = q.id;
+            if old != n.id && self.alive.remove(&old) {
+                replaced.push(old);
             }
             *q = n;
-            return Task::none();
+            return (replaced, Task::none());
         }
         if self.popups.len() >= self.settings.max_visible {
             self.queue.push_back(n);
-            return Task::none();
+            return (replaced, Task::none());
         }
-        self.show(n)
+        (replaced, self.show(n))
     }
 
     fn show(&mut self, n: Notification) -> Task<Message> {
@@ -799,3 +825,105 @@ fn measure(n: &Notification, s: &Settings, has_icon: bool) -> u32 {
     Layout::compute(n, s, has_icon, s.width).total.ceil() as u32
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::notification::Urgency;
+    use rime_core::colors::DEFAULT_COLORS;
+
+    /// App com a configuração padrão, sem D-Bus, sem ícones e com o "não perturbe" desligado.
+    fn nova_app(max_visible: usize) -> App {
+        let mut d = Diagnostics::new("teste");
+        let palette = Palette::from_conf(&Conf::parse(DEFAULT_COLORS, "colors", &mut d), &mut d);
+        let conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        let mut settings = Settings::from_conf(&conf, &palette, &mut d);
+        settings.max_visible = max_visible;
+        settings.icons = false;
+        App::with_dnd(settings, ServiceOptions { replace: false }, conf, Vec::new(), false)
+    }
+
+    fn n(id: u32, app: &str, tag: Option<&str>) -> Notification {
+        Notification {
+            id,
+            app_name: app.into(),
+            summary: format!("n{id}"),
+            body: String::new(),
+            icon: None,
+            actions: Vec::new(),
+            urgency: Urgency::Normal,
+            expire_ms: None,
+            stack_tag: tag.map(String::from),
+            resident: false,
+            transient: false,
+        }
+    }
+
+    fn vivos(app: &App) -> Vec<u32> {
+        let mut v: Vec<u32> = app.alive.iter().copied().collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn substituicao_por_tag_no_popup_devolve_o_antigo_uma_vez() {
+        let mut app = nova_app(3);
+        let (fechados, _) = app.store(n(1, "a", Some("vol")));
+        assert!(fechados.is_empty());
+        let (fechados, _) = app.store(n(2, "a", Some("vol")));
+        assert_eq!(fechados, [1]);
+        assert_eq!(vivos(&app), [2]);
+        assert_eq!(app.popups.len(), 1);
+        let (fechados, _) = app.store(n(3, "a", Some("vol")));
+        assert_eq!(fechados, [2]);
+        assert_eq!(vivos(&app), [3]);
+    }
+
+    #[test]
+    fn substituicao_por_tag_na_fila_devolve_o_antigo_uma_vez() {
+        let mut app = nova_app(1);
+        assert!(app.store(n(1, "a", None)).0.is_empty());
+        assert!(app.store(n(2, "a", Some("vol"))).0.is_empty());
+        assert_eq!(app.queue.len(), 1);
+        let (fechados, _) = app.store(n(3, "a", Some("vol")));
+        assert_eq!(fechados, [2]);
+        assert_eq!(app.queue.len(), 1);
+        assert_eq!(app.queue[0].id, 3);
+        assert_eq!(vivos(&app), [1, 3]);
+    }
+
+    #[test]
+    fn substituicao_com_a_central_aberta_passa_pelo_historico() {
+        // Com a central aberta, as notificações vão direto para a lista (sem popup).
+        let mut app = nova_app(3);
+        app.center = Some(IcedId::unique());
+        assert!(app.store(n(1, "a", Some("vol"))).0.is_empty());
+        let (fechados, _) = app.store(n(2, "a", Some("vol")));
+        assert_eq!(fechados, [1]);
+        assert_eq!(vivos(&app), [2]);
+    }
+
+    #[test]
+    fn mesmo_id_nao_fecha_nada() {
+        let mut app = nova_app(3);
+        let _ = app.store(n(1, "a", Some("vol")));
+        assert!(app.store(n(1, "a", Some("vol"))).0.is_empty());
+        assert_eq!(vivos(&app), [1]);
+
+        let mut app = nova_app(1);
+        let _ = app.store(n(1, "a", None));
+        let _ = app.store(n(2, "a", None));
+        assert!(app.store(n(2, "a", None)).0.is_empty());
+        assert_eq!(vivos(&app), [1, 2]);
+    }
+
+    #[test]
+    fn tag_de_outro_app_nao_substitui() {
+        let mut app = nova_app(3);
+        let _ = app.store(n(1, "a", Some("vol")));
+        let (fechados, _) = app.store(n(2, "b", Some("vol")));
+        assert!(fechados.is_empty());
+        assert_eq!(app.popups.len(), 2);
+        assert_eq!(vivos(&app), [1, 2]);
+    }
+}

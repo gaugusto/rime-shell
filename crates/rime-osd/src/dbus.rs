@@ -17,7 +17,6 @@ use iced::futures::{SinkExt, Stream};
 use zbus::{interface, Connection};
 
 use crate::brightness::{self, Level, Target};
-use crate::niri;
 
 pub const BUS_NAME: &str = "org.rimeshell.Osd";
 pub const OBJECT_PATH: &str = "/org/rimeshell/Osd";
@@ -90,7 +89,7 @@ impl Control {
     fn brightness(&self, target: &str) -> zbus::fdo::Result<u32> {
         let target = Target::from_arg(target);
         check(&target)?;
-        let focused = niri::focused_output();
+        let focused = rime_core::niri::focused_output();
         brightness::reading(&current_levels(), &target, focused.as_deref())
             .ok_or_else(|| zbus::fdo::Error::Failed("o brilho ainda não foi lido dos monitores".into()))
     }

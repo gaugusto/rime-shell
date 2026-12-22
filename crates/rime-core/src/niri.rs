@@ -1,7 +1,8 @@
 //! Monitor focado, pelo IPC do niri (socket em `$NIRI_SOCKET`, pedido `"FocusedOutput"`).
 //!
-//! Uma consulta só, síncrona e com prazo curto: se o niri não responder, devolve `None` e o
-//! menu usa a imagem do primeiro monitor.
+//! Uma consulta só, síncrona e com prazo curto. Usada pelo rime-power (a imagem do menu) e pelo
+//! rime-osd (o alvo do brilho e o monitor do OSD). Se o niri não responder, devolve `None`: quem
+//! chama cai no comportamento sem foco (o primeiro monitor).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
