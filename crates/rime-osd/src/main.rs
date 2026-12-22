@@ -10,7 +10,6 @@ mod ddc;
 mod dbus;
 mod icons;
 mod monitors;
-mod niri;
 mod volume;
 
 use std::process::ExitCode;

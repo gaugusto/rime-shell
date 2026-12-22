@@ -173,6 +173,21 @@ roda na assinatura, fora da thread de interface.
 - `left-click` roda por `sh -c`, em segundo plano. Sem padrão. Para um monitor no terminal:
   `alacritty -e btop` (o btop precisa de terminal).
 
+### Comandos de clique
+
+Os comandos `right-click` e `left-click` de áudio, relógio, CPU e memória rodam
+por `sh -c`, em segundo plano, sem esperar pela barra e sem deixar processo zumbi. Quando a
+barra roda como `rime-bar.service` do systemd do usuário, cada comando vai para um escopo
+próprio (`systemd-run --user --scope --expand-environment=no`), em vez de ficar no cgroup do
+serviço. Assim `systemctl --user restart rime-bar` não fecha o que a barra abriu (um
+pavucontrol, por exemplo). A decisão é tomada uma vez, na primeira vez, e vale por
+`/proc/self/cgroup` (é serviço se o caminho termina em `.service`) e pela presença de
+`systemd-run` no PATH; fora disso, o `sh -c` direto, como antes.
+
+Com o escopo, o comando chega ao `sh` sem expansão do systemd: `$$`, `${HOME}` e `%h` são
+interpretados pelo `sh` (ou ficam como estão), não pelo systemd-run. O código de saída é o do
+comando, e um erro não é repetido, porque rodaria o comando em dobro.
+
 ## Como criar um módulo
 
 1. `src/modules/NOME.rs` com o estado, `Message`, `KEYS` (chaves próprias do `.conf`),

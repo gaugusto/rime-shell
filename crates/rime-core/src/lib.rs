@@ -7,6 +7,9 @@
 //!   referenciam cores pelo nome (`background = surface`). Veja [`theme`] e [`colors`].
 //! - Os valores padrão ficam embutidos no binário; o arquivo do usuário só precisa ter
 //!   o que muda. Na primeira execução, o arquivo padrão é criado como ponto de partida.
+//!
+//! Módulos opcionais (cada um atrás de uma feature, para o programa só puxar o que usa):
+//! `blur`, `watch`, `niri`, `instance` e os ligados à feature `iced` (`iced_ext`, `fontconfig`).
 
 #[cfg(feature = "blur")]
 pub mod blur;
@@ -18,6 +21,10 @@ pub mod fontconfig;
 pub mod icons;
 #[cfg(feature = "iced")]
 pub mod iced_ext;
+#[cfg(feature = "instance")]
+pub mod instance;
+#[cfg(feature = "niri")]
+pub mod niri;
 pub mod paths;
 pub mod reader;
 pub mod theme;

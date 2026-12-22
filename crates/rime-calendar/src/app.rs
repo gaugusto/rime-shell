@@ -10,7 +10,7 @@ use iced_layershell::to_layer_message;
 
 use crate::calendar::{self, Month, WEEKS};
 use crate::config::Config;
-use crate::dbus::{self, Remote};
+use rime_core::instance::{self, Remote};
 use crate::style::{Style, TodayPanelStyle};
 use crate::time::{self, Precision};
 
@@ -88,7 +88,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             event::listen_with(handle_event),
-            Subscription::run(dbus::remote_events).map(Message::Remote),
+            Subscription::run(instance::remote_events).map(Message::Remote),
             Subscription::run_with(self.precision, time::ticks).map(|()| Message::Tick),
         ])
     }

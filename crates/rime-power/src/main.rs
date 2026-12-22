@@ -6,14 +6,13 @@ mod background;
 mod config;
 mod dbus;
 mod menu;
-mod niri;
 mod style;
 
 use std::process::ExitCode;
 
 use app::App;
 use config::Config;
-use dbus::Claim;
+use rime_core::instance::Claim;
 use style::Style;
 
 pub const PROGRAM: &str = "rime-power";
@@ -44,7 +43,7 @@ fn main() -> ExitCode {
     std::thread::spawn(move || dbus::claim(claim_tx, remote_tx));
     let claim = claim_rx.recv().unwrap_or(Claim::Unavailable("a conexão D-Bus terminou".into()));
     match claim {
-        Claim::Owned => dbus::keep_receiver(remote_rx),
+        Claim::Owned => rime_core::instance::keep_receiver(remote_rx),
         Claim::Forwarded => return ExitCode::SUCCESS,
         Claim::Unavailable(err) => {
             eprintln!("{PROGRAM}: sem D-Bus da sessão ({err}); abre sem alternar pelo atalho");
@@ -74,7 +73,7 @@ fn run_gui(cfg: Config, style: Style) -> Result<(), iced_layershell::Error> {
         Some(name) => StartMode::TargetScreen(name.clone()),
         None => StartMode::Active,
     };
-    let output = cfg.output.clone().or_else(niri::focused_output);
+    let output = cfg.output.clone().or_else(rime_core::niri::focused_output);
     let current = rime_core::wallpaper::read_current();
     let source = style.background.image_for(output.as_deref(), &current);
     let (image, pending) = background::initial(source, style.background.blur);

@@ -14,6 +14,8 @@ ajuda de linha de comando e utilitários de ícones e fontes.
 | `theme` | Lista, seleção e leitura dos temas de cores. |
 | `watch` | (feature `watch`) aviso de mudança do tema e das cores, sem polling. |
 | `blur` | (feature `blur`) decodificação e desfoque da imagem de fundo. |
+| `niri` | (feature `niri`) monitor focado, pelo IPC do niri (`focused_output`). |
+| `instance` | (feature `instance`) instância única pelo D-Bus da sessão: posse do nome, `Toggle` e os pedidos recebidos. |
 | `cli` | Opções comuns (`-c`, `--check-config`, `--print-default`, `-h`, `-V`). |
 | `icons`, `wallpaper`, `reader` | Utilitários usados pelos programas. |
 | `fontconfig`, `iced_ext` | (feature `iced`) fonte padrão via fontconfig e conversões para iced. |
@@ -25,6 +27,8 @@ ajuda de linha de comando e utilitários de ícones e fontes.
 | `iced` | não | Conversões de cor e fonte para tipos do iced; consulta ao fontconfig. Não ligada no `rime-idle`. |
 | `watch` | não | Módulo `watch` (`palette_changes`), com as dependências `notify` e `futures-channel`. |
 | `blur` | não | Módulo `blur` (`blurred`, `decode_rgba`, `load_blurred`): fundo desfocado do rime-lock e do rime-power, com a crate `image`. |
+| `niri` | não | Módulo `niri` (`focused_output`): consulta ao IPC do niri, com `serde_json`. Usada pelo rime-power e pelo rime-osd. |
+| `instance` | não | Módulo `instance` (`claim`, `Remote`, `Claim`, `remote_events`): instância única pelo D-Bus da sessão, com `zbus`, `tokio` e o `iced` (`iced` é ligada junto). Usada pelo rime-power e pelo rime-calendar. |
 
 ## Paleta e temas
 
@@ -101,6 +105,7 @@ Depois do aviso, o programa refaz `Palette::load` e redesenha. Nenhum programa u
 ```sh
 cargo test -p rime-core                  # sem a feature watch
 cargo test -p rime-core --features watch # inclui o teste do inotify em diretório temporário
+cargo test -p rime-core --features instance # inclui o teste da instância única num dbus-daemon próprio (pulado sem ele)
 ```
 
 Os testes de camadas e de temas usam diretórios temporários próprios

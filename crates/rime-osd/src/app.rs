@@ -20,7 +20,6 @@ use crate::config::{Outputs, Position, Settings};
 use crate::dbus::{self, Command};
 use crate::icons::Icons;
 use crate::monitors;
-use crate::niri;
 use crate::volume;
 use crate::PROGRAM;
 
@@ -216,7 +215,7 @@ impl App {
     /// Saídas do alvo, com o aviso de foco sem monitor casado registrado uma vez. `None` (com
     /// aviso no log) se não há nada a escolher.
     fn chosen_outputs(&mut self, target: &Target) -> Option<Vec<String>> {
-        let focused = niri::focused_output();
+        let focused = rime_core::niri::focused_output();
         match brightness::choose(&self.levels, target, focused.as_deref()) {
             Ok(chosen) => {
                 if let Some(note) = chosen.note.filter(|_| !self.fallback_warned) {
@@ -243,7 +242,7 @@ impl App {
         if !self.settings.brightness.show {
             return Task::none();
         }
-        let focused = niri::focused_output();
+        let focused = rime_core::niri::focused_output();
         let place = brightness::place(&self.levels, target, focused.as_deref());
         let value = brightness::reading(&self.levels, target, focused.as_deref()).unwrap_or(0);
         self.show(Shown::Brightness { output: place.clone().unwrap_or_default(), percent: value }, place)
@@ -314,7 +313,7 @@ impl App {
     /// a que tem o foco no niri.
     fn output(&self, place: Option<&str>) -> OutputOption {
         let name = place.map(str::to_string).or_else(|| self.settings.monitor.clone());
-        match name.or_else(niri::focused_output) {
+        match name.or_else(rime_core::niri::focused_output) {
             Some(name) => OutputOption::OutputName(name),
             None => OutputOption::Active,
         }

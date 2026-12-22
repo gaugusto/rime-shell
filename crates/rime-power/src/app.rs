@@ -15,7 +15,7 @@ use rime_core::icons::{Icon, IconFinder};
 
 use crate::background;
 use crate::config::Config;
-use crate::dbus::{self, Remote};
+use rime_core::instance::{self, Remote};
 use crate::menu::{ctrl_key, ActionId, ButtonState, Key as MenuKey, Menu, Outcome};
 use crate::style::{ButtonStyle, Look, Style};
 
@@ -111,7 +111,7 @@ impl App {
     pub fn subscription(&self) -> Subscription<Message> {
         Subscription::batch([
             event::listen_with(handle_event),
-            Subscription::run(dbus::remote_events).map(Message::Remote),
+            Subscription::run(instance::remote_events).map(Message::Remote),
         ])
     }
 

@@ -22,7 +22,7 @@ Workspace Cargo com todos os crates em `crates/*`, licença MIT.
 
 | Crate | Função | Base técnica |
 |---|---|---|
-| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta e temas, CLI comum, ícones | features `iced` (conversões de cor/fonte), `watch` (aviso de mudança de tema, inotify) e `blur` (decodifica e desfoca o fundo: `rime_core::blur`, usada por rime-lock e rime-power) |
+| `rime-core` | Biblioteca comum: formato `.conf`, caminhos XDG, paleta e temas, CLI comum, ícones | features `iced` (conversões de cor/fonte), `watch` (aviso de mudança de tema, cores e caminhos, inotify), `blur` (decodifica e desfoca o fundo: `rime_core::blur`, usada por rime-lock e rime-power), `niri` (monitor focado pelo IPC do niri: `rime_core::niri`, usada por rime-power e rime-osd) e `instance` (instância única pelo D-Bus da sessão: `rime_core::instance`, usada por rime-power e rime-calendar) |
 | `rime-launcher` | Launcher de apps com modo dmenu (ex-rauncher) | iced_layershell, nucleo-matcher |
 | `rime-notify` | Servidor `org.freedesktop.Notifications` + central de notificações e "não perturbe" | iced_layershell, zbus (service) |
 | `rime-lock` | Bloqueio de tela (ext-session-lock-v1 + PAM) | iced_sessionlock, libpam via FFI própria (sem bindgen) |
@@ -48,8 +48,9 @@ systemctl --user restart rime-bar             # depois do install, para os que r
 rime-bar --check-config                       # valida .conf e cores (sai 0 sem avisos)
 ```
 
-Não há testes de integração nem CI; antes de dar algo por pronto, rode `cargo test
---workspace` e `cargo clippy --workspace --all-targets`.
+Não há testes de integração; há CI no GitHub Actions (`.github/workflows/ci.yml`: testes,
+clippy com `-D warnings` e `cargo audit`, em jobs paralelos, a cada push na `main` e em PR).
+Antes de dar algo por pronto, rode `cargo test --workspace` e `cargo clippy --workspace --all-targets`.
 
 ## Idioma e estilo
 
@@ -103,6 +104,9 @@ Regras de configuração que o código precisa respeitar:
   `themes/` (um `.conf`) ou o `colors.conf`. Uso com iced:
   `iced::Subscription::run(rime_core::watch::palette_changes)`. Cria as pastas pai se
   faltarem. Os programas que ficam de pé devem usar isso para recarregar as cores.
+  `rime_core::watch::paths_changes(Vec<Target>)` observa arquivos e pastas dados (`Target::File`
+  ou `Target::Dir { path, ext }`), com o mesmo filtro e debounce; links simbólicos valem pelo
+  caminho do link e pelo real, e emite um aviso logo após armar (para reconferir o estado).
 - Valores comuns têm parsers em `rime_core::value` (`length`, `padding`, `integer`,
   `boolean`, `duration`, `font_weight`, `list`). Caminhos em `rime_core::paths`
   (respeitam `$XDG_CONFIG_HOME` e `$XDG_STATE_HOME`; estado fica em
@@ -142,8 +146,9 @@ Regras de configuração que o código precisa respeitar:
 - **rime-idle**: os comandos rodam com `sh -c` e herdam o PATH da sessão, que costuma
   não ter `~/.cargo/bin` (por isso os `.conf` usam caminho completo). Segura um inibidor
   `delay` do logind para rodar `[before-sleep]` antes da suspensão.
-- **rime-bg**: relê o `.conf` a cada 2 s (polling); as cores recarregam pelo aviso
-  `palette_changes` (tema e `colors.conf`); decodifica imagens numa
+- **rime-bg**: relê o `.conf` e as pastas de imagem pelo aviso `watch::paths_changes`
+  (inotify, sem polling; duas assinaturas, a identidade inclui os caminhos); as cores
+  recarregam pelo aviso `palette_changes` (tema e `colors.conf`); decodifica imagens numa
   thread; mantém a imagem anterior desenhada por 3 s após a troca (o iced envia imagens
   grandes à GPU em segundo plano).
 - **rime-power**: fundo como o do rime-lock (imagem desfocada e escurecida, `[background]`).
@@ -155,7 +160,8 @@ Regras de configuração que o código precisa respeitar:
   virada da meia-noite seguem a regra do relógio da rime-bar (acorda no minuto ou no segundo,
   `src/time.rs`, sem polling). A instância única usa o
   nome `org.rimeshell.Calendar`, pedido com `DO_NOT_QUEUE` numa thread com runtime próprio
-  (não pelo `Builder::name`, que entra na fila); quem não consegue o nome chama `Toggle` e
+  (não pelo `Builder::name`, que entra na fila; a lógica está em `rime_core::instance`, e
+  `src/dbus.rs` só tem o objeto `Control`); quem não consegue o nome chama `Toggle` e
   sai. A superfície é de tela cheia e transparente (como o menu de temas da rime-bar);
   o painel fica em `position`/`margin`. `--output` usa `StartMode::TargetScreen`.
 - **rime-power**: a lógica do menu (ações, seleção com volta, confirmação de duas ativações,

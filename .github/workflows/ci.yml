@@ -1,0 +1,81 @@
+# Integração contínua: testes, clippy e auditoria de dependências, em jobs paralelos.
+# Só leitura do repositório. Ações de terceiros fixadas por SHA do commit da versão indicada.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Uma execução nova do mesmo ramo ou PR cancela a anterior ainda em andamento.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  testes:
+    name: testes
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Bibliotecas que o build liga (pam, fontconfig, pulse, wayland, xkbcommon) e o
+      # dbus-daemon, usado pelo teste do barramento de rime-core (sem ele, o teste é pulado).
+      - name: Bibliotecas de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpam0g-dev libfontconfig-dev libpulse-dev libwayland-dev libxkbcommon-dev \
+            fontconfig fonts-dejavu-core dbus-daemon
+      - name: Toolchain estável
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc -V
+          cargo -V
+      - name: Testes
+        run: cargo test --workspace --locked
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Bibliotecas de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libpam0g-dev libfontconfig-dev libpulse-dev libwayland-dev libxkbcommon-dev
+      - name: Toolchain estável com clippy
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy
+          rustup default stable
+          cargo clippy -V
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+  auditoria:
+    name: cargo audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Toolchain estável
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      # Versão fixada e instalada com --locked; não precisa de bibliotecas de sistema.
+      - name: Instala cargo-audit 0.23.0
+        run: cargo install cargo-audit --version 0.23.0 --locked
+      - name: Auditoria
+        run: cargo audit

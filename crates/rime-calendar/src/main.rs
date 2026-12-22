@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use app::App;
 use config::Config;
-use dbus::Claim;
+use rime_core::instance::Claim;
 use style::Style;
 
 pub const PROGRAM: &str = "rime-calendar";
@@ -42,7 +42,7 @@ fn main() -> ExitCode {
     std::thread::spawn(move || dbus::claim(claim_tx, remote_tx));
     let claim = claim_rx.recv().unwrap_or(Claim::Unavailable("a conexão D-Bus terminou".into()));
     match claim {
-        Claim::Owned => dbus::keep_receiver(remote_rx),
+        Claim::Owned => rime_core::instance::keep_receiver(remote_rx),
         Claim::Forwarded => return ExitCode::SUCCESS,
         Claim::Unavailable(err) => {
             eprintln!("{PROGRAM}: sem D-Bus da sessão ({err}); abre sem alternar pelo atalho");

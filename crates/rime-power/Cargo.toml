@@ -6,12 +6,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-rime-core = { workspace = true, features = ["iced", "blur"] }
+rime-core = { workspace = true, features = ["iced", "blur", "niri", "instance"] }
 iced = { workspace = true }
 # Sem o padrão de tema claro/escuro: as cores vêm do colors.conf, como nos outros programas.
 iced_layershell = { version = "0.19", default-features = false }
 # Instância única: o nome org.rimeshell.Power no D-Bus da sessão (runtime próprio, numa thread).
 tokio = { version = "1", features = ["rt", "sync"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "service"] }
-# Monitor focado: resposta do IPC do niri (JSON).
-serde_json = "1"

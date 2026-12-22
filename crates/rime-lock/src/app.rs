@@ -14,7 +14,8 @@ use iced::{event, window};
 use iced_sessionlock::to_session_message;
 
 use crate::caps;
-use crate::pam::{self, Outcome, Secret};
+use crate::pam::{self, Outcome};
+use crate::secret::{self, Secret};
 use crate::style::Settings;
 
 /// Diagnóstico com `RIME_LOCK_DEBUG=1`: registra o tipo de tecla, o tamanho da senha e
@@ -34,10 +35,6 @@ macro_rules! debug {
     };
 }
 pub(crate) use debug;
-
-/// Capacidade reservada para a senha: evita realocações, que deixariam cópias antigas
-/// (não apagadas) na memória.
-const PASSWORD_CAPACITY: usize = 512;
 
 #[to_session_message]
 #[derive(Debug, Clone)]
@@ -73,7 +70,7 @@ pub struct App {
     s: Settings,
     user: String,
     display_name: String,
-    password: String,
+    password: Secret,
     status: Status,
     failures: u32,
     /// Última tecla digitada, para o salto da bolinha nova.
@@ -95,7 +92,7 @@ impl App {
         let mut app = Self {
             display_name: full_name.unwrap_or_else(|| user.clone()),
             user,
-            password: String::with_capacity(PASSWORD_CAPACITY),
+            password: Secret::new(),
             status: Status::Idle,
             failures: 0,
             feedback: None,
@@ -157,7 +154,7 @@ impl App {
                     KeyAction::Submit => "enter",
                 };
                 let task = self.on_key(action);
-                debug!("update: tecla {kind}; senha com {} caracteres; estado {:?}", self.password.chars().count(), self.status_name());
+                debug!("update: tecla {kind}; senha com {} caracteres; estado {:?}", self.password.char_count(), self.status_name());
                 return task;
             }
             Message::AuthDone(outcome) => match outcome {
@@ -197,26 +194,26 @@ impl App {
         }
         match action {
             KeyAction::CapsLock => {}
-            KeyAction::Text { text: t, .. } => {
-                if self.password.len() + t.len() <= PASSWORD_CAPACITY {
-                    self.password.push_str(&t);
-                }
+            KeyAction::Text { mut text, .. } => {
+                // Tudo ou nada: se não couber (ou tiver nulo), a tecla é ignorada.
+                self.password.push_str(&text);
+                // A cópia desta tecla também sai da memória.
+                // SAFETY: os bytes são da própria String, que não é mais usada depois.
+                unsafe { secret::zero_bytes(text.as_mut_ptr(), text.len()) };
                 self.start_feedback();
                 if matches!(self.status, Status::Failed(_)) {
                     self.status = Status::Idle;
                 }
             }
             KeyAction::Backspace => {
-                self.password.pop();
+                self.password.pop_char();
             }
-            KeyAction::Clear => {
-                pam::wipe(&mut self.password);
-            }
+            KeyAction::Clear => self.password.clear(),
             KeyAction::Submit => {
                 if self.password.is_empty() {
                     return Task::none();
                 }
-                let secret = Secret::new(std::mem::replace(&mut self.password, String::with_capacity(PASSWORD_CAPACITY)));
+                let secret = std::mem::take(&mut self.password);
                 self.status = Status::Checking;
                 self.feedback = None;
                 let service = self.s.pam_service.clone();
@@ -317,7 +314,7 @@ impl App {
     }
 
     pub fn view<'a>(&'a self, window: window::Id) -> Element<'a, Message> {
-        debug!("view: monitor {window:?}; {} caracteres", self.password.chars().count());
+        debug!("view: monitor {window:?}; {} caracteres", self.password.char_count());
         let s = &self.s;
         let mut col = column![].spacing(s.spacing).align_x(Alignment::Center);
         if s.show_clock {
@@ -387,7 +384,7 @@ impl App {
             let d = (i.font_size * 0.6).round().max(4.0);
             let gap = (d * 0.6).round();
             let fit = ((i.width - i.height) / (d + gap)).max(1.0) as usize;
-            let count = self.password.chars().count().min(fit);
+            let count = self.password.char_count().min(fit);
             let dot = |size: f32, color: Color| {
                 container(Space::new()).width(size).height(size).style(move |_: &Theme| container::Style {
                     background: Some(Background::Color(color)),
@@ -453,4 +450,73 @@ fn on_event(event: Event, _status: event::Status, window: window::Id) -> Option<
         }
     };
     Some(Message::Key(action))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rime_core::colors::DEFAULT_COLORS;
+    use rime_core::{Conf, Diagnostics, Palette};
+    use crate::secret::CAPACITY;
+
+    fn app() -> App {
+        let mut d = Diagnostics::new("teste");
+        let cconf = Conf::parse(DEFAULT_COLORS, "colors", &mut d);
+        let palette = Palette::from_conf(&cconf, &mut d);
+        let conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
+        let mut s = Settings::from_conf(&conf, &palette, &mut d);
+        // Sem o LED do Caps Lock: o teste não depende do teclado de quem roda.
+        s.show_caps_lock = false;
+        App::new(s, "usuario".into(), None, None)
+    }
+
+    fn type_text(app: &mut App, t: &str, shift: bool) {
+        let _ = app.update(Message::Key(KeyAction::Text { text: t.into(), shift }));
+    }
+
+    fn press(app: &mut App, action: KeyAction) {
+        let _ = app.update(Message::Key(action));
+    }
+
+    #[test]
+    fn typing_backspace_and_clear_work_through_update() {
+        let mut app = app();
+        type_text(&mut app, "a", false);
+        type_text(&mut app, "ç", false);
+        type_text(&mut app, "😀", false);
+        assert_eq!(app.password.char_count(), 3);
+        assert_eq!(&app.password.bytes()[..7], "aç😀".as_bytes());
+
+        press(&mut app, KeyAction::Backspace);
+        assert_eq!(app.password.char_count(), 2);
+        assert!(app.password.bytes()[3..].iter().all(|&b| b == 0), "o emoji saiu sem zerar os bytes");
+
+        press(&mut app, KeyAction::Backspace);
+        press(&mut app, KeyAction::Backspace);
+        press(&mut app, KeyAction::Backspace);
+        assert!(app.password.is_empty());
+        assert!(app.password.bytes().iter().all(|&b| b == 0));
+
+        type_text(&mut app, "senha", false);
+        press(&mut app, KeyAction::Clear);
+        assert!(app.password.is_empty());
+        assert!(app.password.bytes().iter().all(|&b| b == 0), "limpar deixou bytes da senha");
+    }
+
+    #[test]
+    fn input_beyond_capacity_is_ignored_whole() {
+        let mut app = app();
+        type_text(&mut app, &"x".repeat(CAPACITY), false);
+        type_text(&mut app, "y", false);
+        assert_eq!(app.password.char_count(), CAPACITY);
+        assert!(!app.password.bytes().contains(&b'y'));
+    }
+
+    #[test]
+    fn backspace_on_empty_password_is_harmless() {
+        let mut app = app();
+        press(&mut app, KeyAction::Backspace);
+        press(&mut app, KeyAction::Clear);
+        assert!(app.password.is_empty());
+    }
 }

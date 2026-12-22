@@ -5,8 +5,10 @@ Bloqueio de tela do rime-shell. Usa o protocolo `ext-session-lock-v1` (via
 cada monitor, e confere a senha pelo PAM (libpam ligada diretamente, sem `bindgen`).
 
 Se o programa travar ou for morto, o compositor mantém a sessão bloqueada e nada fica
-visível. No niri, para sair dessa situação, mude para outro TTY (Ctrl+Alt+F2), entre e
-rode de novo um bloqueador apontando para a sessão gráfica (ex.: `WAYLAND_DISPLAY=wayland-1 rime-lock`; veja o nome do socket em `$XDG_RUNTIME_DIR`); ao desbloquear por ele, a sessão volta.
+visível. Para sair dessa situação, aperte o atalho de bloqueio (veja [Com o niri](#com-o-niri)):
+ele abre um rime-lock novo, que assume o bloqueio. Se nem o atalho funcionar, mude para
+outro TTY (Ctrl+Alt+F2), entre e rode `WAYLAND_DISPLAY=wayland-1 rime-lock` (o nome do
+socket está em `$XDG_RUNTIME_DIR`); ao desbloquear por ele, a sessão volta.
 
 ## Uso
 
@@ -56,8 +58,25 @@ registrado.
   e a tela nunca mais desbloquearia; nesse caso o rime-lock sai com erro sem bloquear.
 - Só a etapa `auth` do PAM é usada (como no swaylock): a etapa `account` poderia recusar,
   por exemplo, quem está com a senha expirada.
-- A senha fica num buffer de tamanho fixo e é apagada da memória depois de cada
-  tentativa, inclusive a cópia entregue ao PAM.
+- **Buffer da senha** (`src/secret.rs`): uma página de memória anônima, reservada uma vez,
+  com até 512 bytes de texto (UTF-8) e sempre terminada em nulo. Digitar acima do limite
+  ou um nulo é recusado por inteiro; nada é cortado em silêncio. O PAM lê a senha direto
+  desse buffer, sem outra cópia. Backspace zera os bytes do caractere apagado (os vários
+  bytes de um "ç" ou de um emoji inclusive); Esc, Ctrl+U e a conferência zeram o buffer
+  inteiro, com escritas que o compilador não elimina. Não há formato de depuração nem
+  cópia que mostre o conteúdo.
+- **Fora da memória e de core dumps**: o buffer é travado com `mlock` (não vai para o swap)
+  e marcado com `MADV_DONTDUMP`. Se o limite de memória travada (`RLIMIT_MEMLOCK`) não
+  permitir o `mlock`, o bloqueio segue sem ele.
+- **Processo não dumpável**: antes de bloquear, o rime-lock marca o próprio processo com
+  `PR_SET_DUMPABLE = 0`. O kernel não grava core dump dele, e outros processos do usuário
+  não leem sua memória por `ptrace` ou `/proc/<pid>/mem`. O filho do `--daemonize` herda a
+  marca. Efeito colateral: os arquivos em `/proc/self/` passam a pertencer a root; o
+  programa não lê esses arquivos. Se a marca não puder ser aplicada, sai um aviso e o
+  bloqueio acontece do mesmo jeito.
+- **Limites**: as cópias que o iced faz de cada tecla nos eventos não são apagadas pelo
+  rime-lock. A cópia entregue ao PAM é zerada pelo programa só quando a resposta é liberada
+  por erro; nas demais, a liberação é feita pela biblioteca do PAM.
 - Avisos do PAM (ex.: conta bloqueada pelo `pam_faillock` após várias tentativas) aparecem
   abaixo do campo.
 
@@ -94,8 +113,12 @@ registrado.
 
 ```kdl
 binds {
-    Mod+Alt+L { spawn "rime-lock"; }
+    Mod+Alt+L allow-when-locked=true { spawn "rime-lock"; }
 }
 ```
+
+`allow-when-locked=true` deixa o atalho funcionar com a tela bloqueada. Se o rime-lock
+morrer, o compositor mantém a tela bloqueada, sem interface; o atalho abre outro rime-lock,
+que assume o bloqueio. Com um bloqueio já ativo, o segundo é recusado e sai com código 1.
 
 No `[before-sleep]` do rime-idle, use `~/.cargo/bin/rime-lock --daemonize`: as unidades do systemd do usuário não têm `~/.cargo/bin` no PATH.

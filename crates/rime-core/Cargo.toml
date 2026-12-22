@@ -15,9 +15,17 @@ watch = ["dep:notify", "dep:futures-channel"]
 # Fundo desfocado (rime-core::blur): decodifica e desfoca imagens. Usa a mesma versão de `image`
 # que o iced.
 blur = ["dep:image", "dep:futures-channel"]
+# Monitor focado pelo IPC do niri (rime-core::niri): usado pelo rime-power e pelo rime-osd.
+niri = ["dep:serde_json"]
+# Instância única pelo D-Bus da sessão (rime-core::instance): nome, Toggle e Close.
+# Usa o iced (stream do Subscription) e o zbus/tokio com as mesmas features dos programas.
+instance = ["iced", "dep:zbus", "dep:tokio"]
 
 [dependencies]
 iced = { workspace = true, optional = true }
 notify = { version = "8", optional = true }
 futures-channel = { version = "0.3", optional = true }
 image = { version = "0.25", optional = true }
+serde_json = { version = "1", optional = true }
+zbus = { version = "6", default-features = false, features = ["tokio", "service"], optional = true }
+tokio = { version = "1", features = ["rt", "sync", "time"], optional = true }
