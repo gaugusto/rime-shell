@@ -133,10 +133,13 @@ Regras de configuração que o código precisa respeitar:
 ## Detalhes por programa
 
 - **rime-bar**: um módulo = `src/modules/NOME.rs` (estado, `Message`, `KEYS`,
-  `from_conf`, `update`, `view`, `subscription` opcional) + variante em `Module` e
+  `from_conf`, `update`, `view`, `actions`, `subscription` opcional) + variante em `Module` e
   `ModuleMessage`, linha em `TYPES` e braço em cada `match` de `src/modules/mod.rs` +
   seção `[module.NOME]` em `rime-bar.conf`. O módulo desenha só o conteúdo; fundo,
-  padding e fonte comuns são da barra. Contrato: `fn selected(&self) -> bool` (padrão
+  padding e fonte comuns são da barra. Cliques e rolagem ficam em
+  `fn actions(&self, [ctx,] element)`, que a barra aplica por fora da aparência comum: a área
+  clicável é a área destacada, com o padding do destaque. O `view` não cria `mouse_area` para as
+  ações do módulo (no workspaces, cada botão trata o próprio clique). Contrato: `fn selected(&self) -> bool` (padrão
   `false`, braço em `Module::selected`): `true` enquanto o painel do módulo estiver aberto;
   a barra desenha o sublinhado (`selected-underline`) sob ele, sem mexer no layout. Destaque
   ao passar o ponteiro: a barra põe o fundo (`hover-*`) atrás do módulo; `fn hover_highlight(&self)
