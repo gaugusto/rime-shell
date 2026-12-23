@@ -5,6 +5,7 @@ mod app;
 mod background;
 mod config;
 mod dbus;
+mod hold;
 mod menu;
 mod style;
 

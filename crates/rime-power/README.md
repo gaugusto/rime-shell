@@ -21,18 +21,37 @@ Teclas:
 | `←` `→`, `Tab` `Shift+Tab` | Muda o botão selecionado (dá a volta nas pontas) |
 | `↑` `↓` | Sobe e desce o botão na coluna e na grade (na linha, não faz nada). Na grade, sobe ou desce uma linha, na mesma coluna |
 | `Ctrl+h` / `Ctrl+l` | Igual a `←` / `→`: volta e avança o botão, no estilo do vim (vale também com Shift) |
-| `Enter`, espaço | Ativa o botão selecionado |
-| `l` `s` `r` `d` | Ativa direto Sair, Suspender, Reiniciar e Desligar (as letras são configuráveis) |
+| `Enter`, espaço | Segura para ativar o botão selecionado |
+| `l` `s` `r` `d` | Segura para ativar Sair, Suspender, Reiniciar e Desligar (as letras são configuráveis) |
 | `Esc` | Fecha. Um clique fora dos botões também fecha |
 
-O mouse funciona da mesma forma: passar o ponteiro sobre um botão o seleciona, e clicar o ativa.
+O mouse funciona da mesma forma: passar o ponteiro sobre um botão o seleciona, e segurar o botão
+esquerdo sobre ele o ativa.
+
+### Segurar para ativar
+
+Ativar um botão exige segurar: o Enter, a letra de atalho ou o botão esquerdo do mouse precisa ficar
+pressionado pelo tempo de `hold-ms` (1000 ms por padrão). Enquanto isso, o botão se enche da
+esquerda para a direita, na cor `hold-color`, e o texto e o ícone trocam para `hold-foreground`.
+Soltar antes do fim cancela, sem executar nada. Quando a barra completa, a ação roda uma vez, sem
+precisar soltar a tecla.
+
+Cancelam a contagem: soltar a mesma tecla (ou o botão do mouse, em qualquer lugar), mover a seleção
+com as setas, Tab ou `Ctrl+h`/`Ctrl+l`, passar o ponteiro para outro botão ou sair do botão com ele,
+e perder o foco da janela. Esc e clique fora continuam fechando na hora. A repetição automática da
+tecla (segurar Enter no teclado) nunca inicia nem ativa um botão. Setas e Tab continuam andando.
+
+`hold-ms = 0` desliga a espera: a ativação acontece ao pressionar, como nas versões anteriores.
 
 ### Confirmação
 
 Sair, Reiniciar e Desligar pedem confirmação (`confirm = true` no `.conf`); Suspender não pede
-(`confirm = false`). Na primeira ativação, o botão passa a mostrar **Confirmar?** em cor de alerta,
-e o rodapé diz "Pressione de novo para confirmar". A segunda ativação do mesmo botão executa a
-ação. Mover a seleção ou ativar outro botão cancela a confirmação pendente.
+(`confirm = false`). Com `hold-ms = 0`, a primeira ativação do botão passa a mostrar **Confirmar?**
+em cor de alerta, e o rodapé diz "Pressione de novo para confirmar"; a segunda ativação do mesmo
+botão executa a ação. Mover a seleção ou ativar outro botão cancela a confirmação pendente.
+
+Com `hold-ms` maior que 0, segurar já é a confirmação: a ação com `confirm = true` não pede a
+segunda ativação, e a espera substitui o aviso "Confirmar?".
 
 O botão começa selecionado em **Sair**, que pede confirmação: assim, um `Enter` logo ao abrir não
 encerra a sessão. Para começar em outro, use `selected` em `[general]`.
@@ -112,7 +131,8 @@ Use-o para testar qualquer alteração no menu ou nos comandos.
 arquivo usa o padrão embutido.
 
 - `[general]`: `order` (ordem dos botões, as quatro ações uma vez cada), `selected` (botão
-  selecionado ao abrir) e `confirm-label` (texto do botão enquanto espera a confirmação).
+  selecionado ao abrir), `confirm-label` (texto do botão enquanto espera a confirmação) e `hold-ms`
+  (tempo de segurar para ativar, em milissegundos, de 0 a 10000; 0 ativa ao pressionar).
 - `[background]`: `color` (um nome da paleta; cor do escurecimento), `rime-bg` (usar a imagem do
   rime-bg no monitor do menu), `image` (caminho de uma imagem, vazio = nenhuma), `dim` (opacidade
   do escurecimento, 0 a 1) e `blur` (desfoque da imagem em pixels da tela, 0 a 200; 0 desliga).
@@ -131,10 +151,14 @@ arquivo usa o padrão embutido.
   `icon-size`, `font-size`, `font-weight`, `show-icon` e `show-label` (true/false), `label-position`
   (`below`: rótulo abaixo do ícone; `right`: à direita; `above`: acima), e a sombra (`shadow`,
   `shadow-blur`, `shadow-offset`). As cores de cada estado: `normal-*`, `selected-*` e `confirm-*`
-  (`-background`, `-foreground`, `-border`, e `-icon-color`, que vazio usa a cor do texto).
+  (`-background`, `-foreground`, `-border`, e `-icon-color`, que vazio usa a cor do texto). Enquanto
+  o botão é segurado: `hold-color` (o preenchimento que avança, com alfa, como `accent 35%`, por cima
+  de `selected-background`) e `hold-foreground` (texto e ícone; `selected-icon-color`, se definido,
+  continua valendo para o ícone).
 - `[footer]`: `show` (mostra a dica), `distance` (da base da tela até a linha; 64 no padrão), `font`,
   `font-size`, `font-weight`, `muted` (cor da dica de teclas), `alert` (cor do aviso de confirmação),
-  `hint` (a dica de teclas) e `confirm-hint` (o aviso "Pressione de novo para confirmar").
+  `hint` (a dica de teclas) e `confirm-hint` (o aviso "Pressione de novo para confirmar", usado com
+  `hold-ms = 0`).
 - `[action.logout]`, `[action.suspend]`, `[action.reboot]`, `[action.poweroff]`:
   - `label`: o rótulo do botão;
   - `icon`: nome do ícone freedesktop (vazio = sem ícone; o botão mostra só o rótulo). Procurado
@@ -142,7 +166,8 @@ arquivo usa o padrão embutido.
     e hicolor);
   - `key`: letra de atalho (vazio = sem atalho). Chave repetida em duas ações gera aviso;
   - `command`: o comando rodado com `sh -c`;
-  - `confirm`: `true` pede a segunda ativação antes de executar.
+  - `confirm`: `true` pede a segunda ativação antes de executar (com `hold-ms` maior que 0, a espera
+    já confirma e este valor não vale).
 
 Todas as cores são **nomes** da paleta (`~/.config/rime-shell/colors.conf`), como nos outros
 programas. Use `error` para o alerta: é o nome que existe em todos os temas.
@@ -157,5 +182,8 @@ Validação: `rime-power --check-config` lê o `.conf` e as cores e sai com 0 se
   rime-lock. A escolha do monitor e da imagem está em `src/background.rs` e `Background::image_for`.
 - Os botões, a seleção, a confirmação e a tradução das teclas são funções puras em
   `src/menu.rs`, com testes.
+- A contagem de `hold-ms` (quem segura, o progresso, o cancelamento e a cor do preenchimento) é
+  outra função pura, em `src/hold.rs`, com testes. A animação usa os quadros da janela
+  (`window::frames`) só enquanto há uma contagem; sem ela, nenhum quadro é pedido.
 - Com o ponteiro sobre um botão, ele é selecionado: o destaque de "hover" é o de selecionado, por
   isso não há uma cor separada para ele.

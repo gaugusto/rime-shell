@@ -64,6 +64,10 @@ pub struct ButtonStyle {
     pub normal: Look,
     pub selected: Look,
     pub confirm: Look,
+    /// Cor do preenchimento que avança no botão enquanto ele é segurado (com alfa).
+    pub hold_color: Color,
+    /// Cor do texto e do ícone enquanto o botão é segurado (sobre o preenchimento).
+    pub hold_foreground: Color,
 }
 
 /// Título opcional, em cima dos botões.
@@ -216,6 +220,8 @@ impl Style {
         let normal = look(&mut r, "normal", Look { background: Color::BLACK, foreground: fg, border: fg, icon: None });
         let selected = look(&mut r, "selected", normal);
         let confirm = look(&mut r, "confirm", normal);
+        let hold_color = color(&mut r, "button", "hold-color", Color { a: 0.35, ..selected.border });
+        let hold_foreground = color(&mut r, "button", "hold-foreground", selected.foreground);
         let button = ButtonStyle {
             width: r.length("button", "width", 180.0),
             height: r.length("button", "height", 180.0),
@@ -232,6 +238,8 @@ impl Style {
             normal,
             selected,
             confirm,
+            hold_color,
+            hold_foreground,
         };
 
         let title_color = color(&mut r, "title", "color", fg);
@@ -265,7 +273,7 @@ impl Style {
             button,
             footer: FooterStyle {
                 show: r.boolean("footer", "show", true),
-                hint: text_or(&mut r, "footer", "hint", "←→/Ctrl+hl ou Tab escolhe · Enter ativa · Esc fecha"),
+                hint: text_or(&mut r, "footer", "hint", "←→/Ctrl+hl ou Tab escolhe · Segure Enter para ativar · Esc fecha"),
                 confirm_hint: text_or(&mut r, "footer", "confirm-hint", "Pressione de novo para confirmar"),
                 size: r.length("footer", "font-size", 13.0),
                 color: footer_muted,
@@ -317,7 +325,8 @@ mod tests {
         assert_eq!(s.button.label_position, LabelPosition::Below);
         assert!(s.button.show_icon && s.button.show_label);
         assert_eq!(s.button.normal.icon, None);
-        assert_eq!(s.footer.hint, "←→/Ctrl+hl ou Tab escolhe · Enter ativa · Esc fecha");
+        assert_eq!(s.footer.hint, "←→/Ctrl+hl ou Tab escolhe · Segure Enter para ativar · Esc fecha");
+        assert!((s.button.hold_color.a - 0.35).abs() < 1e-6, "{}", s.button.hold_color.a);
     }
 
     #[test]

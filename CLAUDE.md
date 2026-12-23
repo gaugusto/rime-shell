@@ -185,7 +185,8 @@ Regras de configuração que o código precisa respeitar:
   sai. A superfície é de tela cheia e transparente (como o menu de temas da rime-bar);
   o painel fica em `position`/`margin`. `--output` usa `StartMode::TargetScreen`.
 - **rime-power**: a lógica do menu (ações, seleção com volta, confirmação de duas ativações,
-  teclas) fica em `src/menu.rs`, sem interface, com testes. Os comandos rodam com `sh -c`
+  teclas) fica em `src/menu.rs`, sem interface, com testes; ativar exige segurar `hold-ms`
+  (`src/hold.rs`, também sem interface, com a cor do preenchimento). Os comandos rodam com `sh -c`
   num grupo de processos próprio, sem espera, e o programa sai logo depois: o menu não
   reaparece ao voltar da suspensão. `--dry-run` imprime o comando em vez de rodar (use-o
   em qualquer teste). Ícones: `rime_core::icons::IconFinder::find_in`, que procura também

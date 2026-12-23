@@ -63,6 +63,14 @@ pub enum Key {
     Char(char),
 }
 
+impl Key {
+    /// Teclas que ativam um botão (Enter, espaço e letras). As outras só movem a seleção ou
+    /// fecham o menu.
+    pub fn activates(self) -> bool {
+        matches!(self, Key::Enter | Key::Space | Key::Char(_))
+    }
+}
+
 /// Tradução de Ctrl+letra para a navegação no estilo do vim: Ctrl+h volta um botão
 /// (como `Left`) e Ctrl+l avança (como `Right`). Não diferencia maiúsculas (Ctrl+Shift+H
 /// também vale). `extra` indica Alt ou Super, que anulam o atalho. Qualquer outra letra, ou
@@ -135,6 +143,21 @@ impl Menu {
     /// Botão em "confirmar", se houver.
     pub fn armed(&self) -> Option<usize> {
         self.armed
+    }
+
+    /// Posição selecionada.
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    /// Posição que a tecla `key` ativaria: a selecionada (Enter e espaço) ou a da letra. `None`
+    /// para as teclas que não ativam nada.
+    pub fn target(&self, key: Key) -> Option<usize> {
+        match key {
+            Key::Enter | Key::Space => Some(self.selected),
+            Key::Char(c) => self.index_for_key(c),
+            _ => None,
+        }
     }
 
     pub fn state(&self, index: usize) -> ButtonState {
@@ -373,6 +396,23 @@ mod tests {
         }
         for c in ['h', 'l'] {
             assert_eq!(ctrl_key(c, true), None);
+        }
+    }
+
+    #[test]
+    fn alvo_da_tecla_e_quais_teclas_ativam() {
+        let m = default_menu(ActionId::Suspend);
+        assert_eq!(m.target(Key::Enter), Some(1));
+        assert_eq!(m.target(Key::Space), Some(1));
+        assert_eq!(m.target(Key::Char('d')), Some(3));
+        assert_eq!(m.target(Key::Char('x')), None);
+        assert_eq!(m.target(Key::Left), None);
+        assert_eq!(m.selected(), 1);
+        for key in [Key::Enter, Key::Space, Key::Char('l')] {
+            assert!(key.activates(), "{key:?}");
+        }
+        for key in [Key::Escape, Key::Left, Key::Right, Key::Up, Key::Down, Key::Tab, Key::BackTab] {
+            assert!(!key.activates(), "{key:?}");
         }
     }
 

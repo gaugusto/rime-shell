@@ -1,5 +1,7 @@
 //! Opções do rime-power: `[general]` e `[action.*]` do `.conf`, mais a linha de comando.
 
+use std::time::Duration;
+
 use rime_core::{value, Conf, Diagnostics};
 
 use crate::menu::{ActionId, Slot};
@@ -23,9 +25,12 @@ OPÇÕES:
 TECLAS:
     ←/→, Tab/Shift+Tab        Muda o botão selecionado
     ↑/↓                       Sobe e desce (na coluna e na grade; na linha não faz nada)
-    Enter, espaço             Ativa o botão selecionado
-    letra do botão            Ativa o botão (l sair, s suspender, r reiniciar, d desligar)
+    Enter, espaço             Segura para ativar o botão selecionado
+    letra do botão            Segura para ativar o botão (l sair, s suspender, r reiniciar, d desligar)
     Esc                       Fecha (um clique fora dos botões também fecha)
+
+Segurar o Enter, a letra ou o botão esquerdo do mouse por um tempo (`hold-ms`, 1000 ms por
+padrão) ativa o botão; ao soltar antes, nada acontece. Com `hold-ms = 0`, a ativação é imediata.
 
 CONFIGURAÇÃO:
     ~/.config/rime-power/rime-power.conf  (veja --print-default)
@@ -55,6 +60,9 @@ pub struct Config {
     pub selected: ActionId,
     /// Rótulo do botão enquanto espera a confirmação.
     pub confirm_label: String,
+    /// Tempo que a tecla ou o clique precisa ser mantido para ativar um botão. Zero = ativa ao
+    /// pressionar. Com tempo, segurar já confirma: a confirmação de duas ativações não vale.
+    pub hold: Duration,
     /// Monitor pedido com `--output`; sem ele, o monitor ativo.
     pub output: Option<String>,
     /// Imprime o comando em vez de executar.
@@ -63,7 +71,12 @@ pub struct Config {
 
 impl Config {
     pub fn slots(&self) -> Vec<Slot> {
-        self.actions.iter().map(|a| Slot { action: a.id, key: a.key, confirm: a.confirm }).collect()
+        // Com contagem, segurar já é a confirmação: a segunda ativação não é pedida.
+        let confirm_by_activation = self.hold.is_zero();
+        self.actions
+            .iter()
+            .map(|a| Slot { action: a.id, key: a.key, confirm: a.confirm && confirm_by_activation })
+            .collect()
     }
 
     pub fn action(&self, id: ActionId) -> &Action {
@@ -92,6 +105,10 @@ pub fn parse(args: Vec<String>, conf: &Conf, diag: &mut Diagnostics) -> Result<C
         })
         .unwrap_or(ActionId::Logout);
     let confirm_label = text(conf, "general", "confirm-label").unwrap_or_else(|| "Confirmar?".into());
+    let hold = conf
+        .parse_with("general", "hold-ms", diag, parse_hold)
+        .map(Duration::from_millis)
+        .unwrap_or(Duration::from_millis(HOLD_MS_PADRAO));
 
     let mut actions: Vec<Action> = Vec::with_capacity(order.len());
     for id in order {
@@ -110,7 +127,7 @@ pub fn parse(args: Vec<String>, conf: &Conf, diag: &mut Diagnostics) -> Result<C
         }
     }
 
-    Ok(Config { actions, selected, confirm_label, output, dry_run })
+    Ok(Config { actions, selected, confirm_label, hold, output, dry_run })
 }
 
 fn action(conf: &Conf, id: ActionId, diag: &mut Diagnostics) -> Action {
@@ -133,6 +150,19 @@ fn action(conf: &Conf, id: ActionId, diag: &mut Diagnostics) -> Action {
 /// Texto não vazio de uma chave.
 fn text(conf: &Conf, section: &str, key: &str) -> Option<String> {
     conf.get(section, key).map(str::trim).filter(|v| !v.is_empty()).map(String::from)
+}
+
+/// Tempo padrão de `hold-ms`, em milissegundos.
+const HOLD_MS_PADRAO: u64 = 1000;
+
+/// Tempo de segurar um botão, em milissegundos: de 0 (desliga) a 10000.
+fn parse_hold(v: &str) -> Result<u64, String> {
+    let ms = value::integer(v)?;
+    if (0..=10_000).contains(&ms) {
+        Ok(ms as u64)
+    } else {
+        Err("use um tempo de 0 a 10000 ms".into())
+    }
 }
 
 /// Lista de ações: precisa ter as quatro, cada uma uma vez. Fora disso, vale a ordem padrão.
@@ -196,6 +226,7 @@ mod tests {
         let ids: Vec<ActionId> = c.actions.iter().map(|a| a.id).collect();
         assert_eq!(ids, ActionId::ALL.to_vec());
         assert_eq!(c.selected, ActionId::Logout);
+        assert_eq!(c.hold, Duration::from_millis(1000));
         assert_eq!(c.action(ActionId::Suspend).key, Some('s'));
         assert!(!c.action(ActionId::Suspend).confirm);
         assert!(c.action(ActionId::Poweroff).confirm);
@@ -258,6 +289,30 @@ mod tests {
         let conf = Conf::parse(crate::DEFAULT_CONF, "padrão", &mut d);
         assert!(parse(vec!["--xyz".into()], &conf, &mut d).is_err());
         assert!(parse(vec!["--output".into()], &conf, &mut d).is_err());
+    }
+
+    #[test]
+    fn tempo_de_segurar() {
+        let (c, d) = run("[general]\nhold-ms = 1500\n", &[]);
+        assert!(d.is_empty(), "{:?}", d.messages());
+        assert_eq!(c.hold, Duration::from_millis(1500));
+        let (c, _) = run("[general]\nhold-ms = 0\n", &[]);
+        assert!(c.hold.is_zero());
+        let (c, d) = run("[general]\nhold-ms = 10001\n", &[]);
+        assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
+        assert_eq!(c.hold, Duration::from_millis(1000));
+        let (_, d) = run("[general]\nhold-ms = rapido\n", &[]);
+        assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
+    }
+
+    #[test]
+    fn com_tempo_segurar_substitui_a_confirmacao() {
+        let (c, _) = run("", &[]);
+        let slots = c.slots();
+        assert!(slots.iter().all(|s| !s.confirm), "{slots:?}");
+        let (c, _) = run("[general]\nhold-ms = 0\n", &[]);
+        let slots = c.slots();
+        assert!(slots.iter().any(|s| s.confirm), "sem tempo, a confirmação continua valendo");
     }
 
     #[test]

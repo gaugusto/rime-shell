@@ -1,20 +1,23 @@
 //! Interface: o conjunto de botões (uma linha, uma coluna ou uma grade, com título e painel
 //! opcionais) numa superfície layer-shell de tela cheia, sobre o fundo (a imagem do monitor
 //! desfocada, ou a área de trabalho) escurecido. Um clique fora dos botões fecha; Esc fecha.
+//! Ativar um botão exige segurá-lo por `hold-ms` (veja `hold.rs`).
 
 use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::time::Instant;
 
-use iced::keyboard::{self, key::Named, Key};
+use iced::keyboard::{self, key::Named, key::Physical, Key};
 use iced::widget::{column, container, image, mouse_area, row, stack, svg, text, Space};
-use iced::{alignment, event, window, Color, ContentFit, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
+use iced::{alignment, event, mouse, window, Background, Color, ContentFit, Element, Event, Font, Length, Padding, Subscription, Task, Theme};
 use iced_layershell::to_layer_message;
 use rime_core::icons::{Icon, IconFinder};
 
 use crate::background;
 use crate::config::Config;
+use crate::hold::{self, Holds, Source};
 use crate::menu::{ctrl_key, ActionId, ButtonState, Key as MenuKey, Menu, Outcome};
 use crate::style::{ButtonStyle, LabelPosition, Look, Style};
 use rime_core::instance::{self, Remote};
@@ -22,12 +25,24 @@ use rime_core::instance::{self, Remote};
 #[to_layer_message]
 #[derive(Debug, Clone)]
 pub enum Message {
-    /// Tecla pressionada, já traduzida.
-    Key(MenuKey),
+    /// Tecla pressionada: a tradução (`None` se o menu não usa a tecla), a tecla física e a marca
+    /// de repetição do iced. Chega toda tecla, mesmo as sem tradução, para o conjunto de presas.
+    Key(Option<MenuKey>, Physical, bool),
+    /// Tecla física solta: sai das presas e cancela a contagem que ela começou.
+    KeyUp(Physical),
     /// Ponteiro sobre um botão: seleciona-o.
     Hover(usize),
-    /// Clique num botão: ativa-o.
+    /// Clique num botão, sem tempo de espera (`hold-ms = 0`): ativa-o.
     Click(usize),
+    /// Botão esquerdo pressionado sobre um botão, com tempo de espera: começa a contagem.
+    Press(usize),
+    /// Botão esquerdo solto (em qualquer lugar), ou ponteiro fora do botão: cancela a contagem
+    /// do ponteiro.
+    PointerRelease,
+    /// Quadro da janela, enquanto há contagem: ativa o botão se ela completou.
+    Frame(Instant),
+    /// A janela perdeu o foco: cancela a contagem.
+    Unfocused,
     /// Clique fora dos botões: fecha.
     Close,
     /// Clique na área dos botões (entre eles): não fecha.
@@ -55,6 +70,8 @@ pub struct App {
     icons: Vec<Option<IconHandle>>,
     /// Imagem de fundo desfocada, se já estiver pronta.
     background: Option<image::Handle>,
+    /// Contagem de um botão que está sendo segurado, se houver.
+    holds: Holds,
 }
 
 /// Fonte padrão definida pelo `.conf` (`[window] font`; vazio = a sans-serif do fontconfig).
@@ -83,16 +100,26 @@ impl App {
             Some(path) => Task::perform(background::load(path, style.background.blur), Message::Background),
             None => Task::none(),
         };
-        (Self { cfg, style, font, footer_font, menu, icons, background }, task)
+        (Self { cfg, style, font, footer_font, menu, icons, background, holds: Holds::default() }, task)
     }
 
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Key(key) => {
-                let outcome = self.menu.key(key);
-                self.apply(outcome)
+            Message::Key(key, physical, repeat) => {
+                let repeat = self.holds.key_down(physical, repeat);
+                match key {
+                    Some(key) => self.key(key, physical, repeat),
+                    None => Task::none(),
+                }
+            }
+            Message::KeyUp(physical) => {
+                self.holds.key_up(physical);
+                Task::none()
             }
             Message::Hover(index) => {
+                if index != self.menu.selected() {
+                    self.holds.cancel();
+                }
                 self.menu.select(index);
                 Task::none()
             }
@@ -100,6 +127,26 @@ impl App {
                 let outcome = self.menu.activate(index);
                 self.apply(outcome)
             }
+            Message::Press(index) => {
+                self.menu.select(index);
+                self.holds.start(index, Source::Pointer, Instant::now(), self.cfg.hold);
+                Task::none()
+            }
+            Message::PointerRelease => {
+                self.holds.release(Source::Pointer);
+                Task::none()
+            }
+            Message::Unfocused => {
+                self.holds.unfocus();
+                Task::none()
+            }
+            Message::Frame(now) => match self.holds.finish(now) {
+                Some(index) => {
+                    let outcome = self.menu.activate(index);
+                    self.apply(outcome)
+                }
+                None => Task::none(),
+            },
             Message::Close | Message::Remote(Remote::Toggle | Remote::Close) => iced::exit(),
             Message::Ignore => Task::none(),
             Message::Background(handle) => {
@@ -114,10 +161,38 @@ impl App {
     }
 
     pub fn subscription(&self) -> Subscription<Message> {
-        Subscription::batch([
+        let mut subs = vec![
             event::listen_with(handle_event),
             Subscription::run(instance::remote_events).map(Message::Remote),
-        ])
+        ];
+        // Os quadros só andam enquanto um botão está sendo segurado (a animação).
+        if self.holds.current().is_some() {
+            subs.push(window::frames().map(Message::Frame));
+        }
+        Subscription::batch(subs)
+    }
+
+    /// Tecla do menu. Enter, espaço e letras (ativação) começam a contagem quando `hold-ms` > 0;
+    /// a repetição (`repeat`, já com as teclas presas) nunca inicia nem ativa. Setas, Tab e Esc
+    /// param a contagem, mas a repetição delas continua navegando.
+    fn key(&mut self, key: MenuKey, physical: Physical, repeat: bool) -> Task<Message> {
+        if key.activates() {
+            if repeat {
+                return Task::none();
+            }
+            if self.cfg.hold.is_zero() {
+                let outcome = self.menu.key(key);
+                return self.apply(outcome);
+            }
+            if let Some(index) = self.menu.target(key) {
+                self.menu.select(index);
+                self.holds.start(index, Source::Key(physical), Instant::now(), self.cfg.hold);
+            }
+            return Task::none();
+        }
+        self.holds.cancel();
+        let outcome = self.menu.key(key);
+        self.apply(outcome)
     }
 
     /// Executa o que o menu decidiu.
@@ -260,10 +335,14 @@ impl App {
             ButtonState::Confirm => self.cfg.confirm_label.as_str(),
             _ => action.label.as_str(),
         };
+        // Enquanto o botão é segurado: o texto e o ícone trocam para a cor de segurar, e o
+        // fundo ganha o preenchimento até o progresso.
+        let holding = self.holds.current().filter(|h| h.index() == index).map(|h| h.progress(Instant::now()));
+        let foreground = if holding.is_some() { st.hold_foreground } else { look.foreground };
 
         let mut parts: Vec<Element<'_, Message>> = Vec::new();
         // Vazio em `icon-color` = a cor do texto.
-        let icon_color = look.icon.unwrap_or(look.foreground);
+        let icon_color = look.icon.unwrap_or(foreground);
         if let (true, Some(icon)) = (st.show_icon, &self.icons[index]) {
             let size = st.icon_size;
             parts.push(match icon {
@@ -280,7 +359,7 @@ impl App {
                 text(label.to_string())
                     .size(st.font_size)
                     .font(Font { weight: st.font_weight, ..self.font })
-                    .color(look.foreground)
+                    .color(foreground)
                     .align_x(alignment::Horizontal::Center)
                     .into(),
             );
@@ -295,7 +374,11 @@ impl App {
             column(parts).spacing(st.spacing).align_x(alignment::Horizontal::Center).into()
         };
 
-        let (background, border, border_width, radius) = (look.background, look.border, st.border_width, st.radius);
+        let background: Background = match holding {
+            Some(progress) => hold::progress_background(look.background, st.hold_color, progress),
+            None => look.background.into(),
+        };
+        let (border, border_width, radius) = (look.border, st.border_width, st.radius);
         let shadow = st.shadow.map(Into::into).unwrap_or_default();
         let card = container(content)
             .width(Length::Fixed(st.width))
@@ -303,12 +386,19 @@ impl App {
             .align_x(alignment::Horizontal::Center)
             .align_y(alignment::Vertical::Center)
             .style(move |_: &Theme| container::Style {
-                background: Some(background.into()),
+                background: Some(background),
                 border: iced::Border { color: border, width: border_width, radius: radius.into() },
                 shadow,
                 ..container::Style::default()
             });
-        mouse_area(card).on_enter(Message::Hover(index)).on_press(Message::Click(index)).into()
+        // Com `hold-ms` = 0, o clique ativa; senão, o botão só começa a contagem e sair dele (ou
+        // soltar o botão em qualquer lugar) a cancela.
+        let press = if self.cfg.hold.is_zero() { Message::Click(index) } else { Message::Press(index) };
+        mouse_area(card)
+            .on_enter(Message::Hover(index))
+            .on_press(press)
+            .on_exit(Message::PointerRelease)
+            .into()
     }
 
     /// Linha do rodapé: a dica de teclas ou, na confirmação, o aviso em cor de alerta.
@@ -325,28 +415,41 @@ fn fill_unless(touching: bool) -> Length {
     if touching { Length::Fixed(0.0) } else { Length::Fill }
 }
 
-/// Teclas: setas e Tab movem a seleção, Enter e espaço ativam, letras ativam o botão
-/// correspondente e Esc fecha. Ctrl+h e Ctrl+l movem a seleção como as setas (estilo vim),
-/// com ou sem Shift. Outras combinações com Ctrl, e qualquer combinação com Alt ou Super, são
-/// ignoradas.
+/// Eventos globais (não filtrados pelo status da interface): teclas, botão do mouse, saída do
+/// ponteiro e perda do foco.
 fn handle_event(event: Event, _status: event::Status, _window: window::Id) -> Option<Message> {
-    let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event else {
-        return None;
-    };
+    match event {
+        Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, physical_key, repeat, .. }) => {
+            Some(Message::Key(pressed_key(key.as_ref(), modifiers), physical_key, repeat))
+        }
+        Event::Keyboard(keyboard::Event::KeyReleased { physical_key, .. }) => Some(Message::KeyUp(physical_key)),
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) | Event::Mouse(mouse::Event::CursorLeft) => {
+            Some(Message::PointerRelease)
+        }
+        Event::Window(window::Event::Unfocused) => Some(Message::Unfocused),
+        _ => None,
+    }
+}
+
+/// Tradução de uma tecla pressionada. Teclas: setas e Tab movem a seleção, Enter e espaço
+/// ativam, letras ativam o botão correspondente e Esc fecha. Ctrl+h e Ctrl+l movem a seleção
+/// como as setas (estilo vim), com ou sem Shift. Outras combinações com Ctrl, e qualquer
+/// combinação com Alt ou Super, são ignoradas.
+fn pressed_key(key: Key<&str>, modifiers: keyboard::Modifiers) -> Option<MenuKey> {
     if modifiers.control() {
-        let Key::Character(s) = key.as_ref() else {
+        let Key::Character(s) = key else {
             return None;
         };
         let mut chars = s.chars();
         return match (chars.next(), chars.next()) {
-            (Some(c), None) => ctrl_key(c, modifiers.alt() || modifiers.logo()).map(Message::Key),
+            (Some(c), None) => ctrl_key(c, modifiers.alt() || modifiers.logo()),
             _ => None,
         };
     }
     if modifiers.alt() || modifiers.logo() {
         return None;
     }
-    let key = match key.as_ref() {
+    let key = match key {
         Key::Named(Named::Escape) => MenuKey::Escape,
         Key::Named(Named::ArrowLeft) => MenuKey::Left,
         Key::Named(Named::ArrowRight) => MenuKey::Right,
@@ -366,7 +469,7 @@ fn handle_event(event: Event, _status: event::Status, _window: window::Id) -> Op
         }
         _ => return None,
     };
-    Some(Message::Key(key))
+    Some(key)
 }
 
 /// Carrega o ícone pelo nome freedesktop (tema do usuário, Adwaita, hicolor). Não achado = `None`.

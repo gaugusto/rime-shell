@@ -53,7 +53,7 @@ const RECUSADAS: &[(&str, &str, &[&str])] = &[
     ("rime-lock", "general", &["pam-service"]),
     // Menu de energia: comandos, atalhos, confirmação e botão inicial.
     ("rime-power", "action.*", &["command", "confirm", "key"]),
-    ("rime-power", "general", &["selected"]),
+    ("rime-power", "general", &["selected", "hold-ms"]),
     // OSD: monitores, passo e se aparece (comportamento); tempo na tela.
     ("rime-osd", "brightness", &["outputs", "step", "show"]),
     ("rime-osd", "volume", &["show"]),
@@ -333,6 +333,8 @@ mod tests {
         assert!(recusada("rime-power", "action.logout", "command"));
         assert!(recusada("rime-power", "action.logout", "key"));
         assert!(!recusada("rime-power", "action.logout", "label"));
+        assert!(recusada("rime-power", "general", "hold-ms"));
+        assert!(recusada("rime-power", "general", "selected"));
         assert!(!recusada("rime-power", "action", "command"), "o curinga pede algo depois do ponto");
         assert!(recusada("rime-notify", "general", "timeout-low"));
         assert!(recusada("rime-notify", "general", "dnd-critical"));
