@@ -391,39 +391,43 @@ impl App {
                 shadow,
                 ..container::Style::default()
             });
+        // A letra de atalho é uma camada sobre o cartão, no centro da base: o conteúdo continua
+        // centralizado como se ela não existisse, e o clique e o ponteiro são só do cartão.
+        let card: Element<'_, Message> = match self.key_label(index) {
+            Some(c) => {
+                let key = container(
+                    text(c.to_string())
+                        .size(st.key_font_size)
+                        .font(Font { weight: st.font_weight, ..self.font })
+                        .color(st.key_color),
+                )
+                .width(Length::Fill)
+                .height(Length::Fill)
+                .align_x(alignment::Horizontal::Center)
+                .align_y(alignment::Vertical::Bottom)
+                .padding(Padding { bottom: st.key_margin, ..Padding::ZERO });
+                stack![card, key].width(Length::Fixed(st.width)).height(Length::Fixed(st.height)).into()
+            }
+            None => card.into(),
+        };
         // Com `hold-ms` = 0, o clique ativa; senão, o botão só começa a contagem e sair dele (ou
         // soltar o botão em qualquer lugar) a cancela.
         let press = if self.cfg.hold.is_zero() { Message::Click(index) } else { Message::Press(index) };
-        // O clique e o ponteiro cobrem só o cartão; a letra fica embaixo, fora dele.
-        let card: Element<'_, Message> = mouse_area(card)
+        mouse_area(card)
             .on_enter(Message::Hover(index))
             .on_press(press)
             .on_exit(Message::PointerRelease)
-            .into();
-        if !self.keys_shown() {
-            return card;
-        }
-        // Botão sem letra (ou com letra de outro) mostra um espaço da mesma altura, para os
-        // cartões seguirem alinhados.
-        let label = self.key_label(index).map_or_else(|| " ".to_string(), |c| c.to_string());
-        let key = text(label)
-            .size(st.key_font_size)
-            .font(Font { weight: st.font_weight, ..self.font })
-            .color(st.key_color);
-        column![card, key].spacing(st.key_spacing).align_x(alignment::Horizontal::Center).into()
+            .into()
     }
 
-    /// Letra de atalho que aparece embaixo do botão `index`, em maiúscula. Só se a tecla leva a
-    /// esse botão (uma letra repetida em dois botões vale para o primeiro).
+    /// Letra de atalho que aparece dentro do botão `index`, em maiúscula. Só com `show-key`, e
+    /// só se a tecla leva a esse botão (uma letra repetida em dois botões vale para o primeiro).
     fn key_label(&self, index: usize) -> Option<char> {
+        if !self.style.button.show_key {
+            return None;
+        }
         let c = self.cfg.actions[index].key?;
         (self.menu.target(MenuKey::Char(c)) == Some(index)).then(|| c.to_uppercase().next().unwrap_or(c))
-    }
-
-    /// Há letras para mostrar: `show-key` ligado e pelo menos um botão com letra. Sem elas, não
-    /// se reserva espaço embaixo dos botões.
-    fn keys_shown(&self) -> bool {
-        self.style.button.show_key && (0..self.cfg.actions.len()).any(|i| self.key_label(i).is_some())
     }
 
     /// Linha do rodapé: a dica de teclas ou, na confirmação, o aviso em cor de alerta.

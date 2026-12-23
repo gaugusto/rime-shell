@@ -59,12 +59,12 @@ pub struct ButtonStyle {
     pub font_weight: Weight,
     pub show_icon: bool,
     pub show_label: bool,
-    /// Mostra a letra de atalho embaixo de cada botão (fora do cartão).
+    /// Mostra a letra de atalho dentro do cartão, no centro da base.
     pub show_key: bool,
     pub key_font_size: f32,
     pub key_color: Color,
-    /// Espaço do cartão até a letra de atalho.
-    pub key_spacing: f32,
+    /// Distância da base do cartão até a letra de atalho.
+    pub key_margin: f32,
     pub label_position: LabelPosition,
     pub shadow: Option<Shadow>,
     pub normal: Look,
@@ -240,9 +240,9 @@ impl Style {
             show_icon: r.boolean("button", "show-icon", true),
             show_label: r.boolean("button", "show-label", true),
             show_key: r.boolean("button", "show-key", true),
-            key_font_size: r.length("button", "key-font-size", 14.0),
-            key_color: color(&mut r, "button", "key-color", Color { a: 0.7, ..normal.foreground }),
-            key_spacing: r.length("button", "key-spacing", 10.0),
+            key_font_size: r.length("button", "key-font-size", 13.0),
+            key_color: color(&mut r, "button", "key-color", Color { a: 0.4, ..normal.foreground }),
+            key_margin: r.length("button", "key-margin", 10.0),
             label_position: r.conf.parse_with("button", "label-position", r.diag, label_position).unwrap_or(LabelPosition::Below),
             shadow: r.shadow("button"),
             normal,
@@ -335,9 +335,9 @@ mod tests {
         assert_eq!(s.button.label_position, LabelPosition::Below);
         assert!(s.button.show_icon && s.button.show_label);
         assert!(s.button.show_key);
-        assert_eq!(s.button.key_font_size, 14.0);
-        assert_eq!(s.button.key_spacing, 10.0);
-        assert!((s.button.key_color.a - 0.7).abs() < 1e-6, "{}", s.button.key_color.a);
+        assert_eq!(s.button.key_font_size, 13.0);
+        assert_eq!(s.button.key_margin, 10.0);
+        assert!((s.button.key_color.a - 0.4).abs() < 1e-6, "{}", s.button.key_color.a);
         assert_eq!(s.button.normal.icon, None);
         assert_eq!(s.footer.hint, "←→/Ctrl+hl ou Tab escolhe · Segure Enter para ativar · Esc fecha");
         assert!((s.button.hold_color.a - 0.35).abs() < 1e-6, "{}", s.button.hold_color.a);
@@ -395,11 +395,11 @@ mod tests {
 
     #[test]
     fn letra_de_atalho_com_valores_proprios() {
-        let (s, d) = build("[button]\nshow-key = false\nkey-font-size = 20\nkey-spacing = 4\nkey-color = accent\n");
+        let (s, d) = build("[button]\nshow-key = false\nkey-font-size = 20\nkey-margin = 4\nkey-color = accent\n");
         assert!(d.is_empty(), "{:?}", d.messages());
         assert!(!s.button.show_key);
         assert_eq!(s.button.key_font_size, 20.0);
-        assert_eq!(s.button.key_spacing, 4.0);
+        assert_eq!(s.button.key_margin, 4.0);
         assert_eq!(s.button.key_color.a, 1.0);
     }
 

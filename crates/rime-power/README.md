@@ -22,7 +22,7 @@ Teclas:
 | `↑` `↓` | Sobe e desce o botão na coluna e na grade (na linha, não faz nada). Na grade, sobe ou desce uma linha, na mesma coluna |
 | `Ctrl+h` / `Ctrl+l` | Igual a `←` / `→`: volta e avança o botão, no estilo do vim (vale também com Shift) |
 | `Enter`, espaço | Segura para ativar o botão selecionado |
-| `l` `s` `r` `d` | Segura para ativar Sair, Suspender, Reiniciar e Desligar (as letras são configuráveis e aparecem embaixo de cada botão) |
+| `l` `s` `r` `d` | Segura para ativar Sair, Suspender, Reiniciar e Desligar (as letras são configuráveis e aparecem dentro de cada botão, no centro da base) |
 | `Esc` | Fecha. Um clique fora dos botões também fecha |
 
 O mouse funciona da mesma forma: passar o ponteiro sobre um botão o seleciona, e segurar o botão
@@ -147,9 +147,9 @@ arquivo usa o padrão embutido.
 - `[panel]`: um painel atrás dos botões e do título. `background` (transparente no padrão),
   `border`, `border-width` (0 no padrão), `radius` (cantos), `padding` (lados), e a sombra
   (`shadow`, `shadow-blur`, `shadow-offset`; vazio em `shadow` = sem sombra).
-- `[button]`: `show-key` (mostra a letra de atalho embaixo de cada botão, em maiúscula, fora do
-  cartão), `key-font-size`, `key-color` (com alfa, como `foreground 70%`) e `key-spacing` (do
-  cartão à letra). Peso e família são os do rótulo. Sem letra em nenhum botão, nada é reservado.
+- `[button]`: `show-key` (mostra a letra de atalho dentro do cartão, no centro da base, em
+  maiúscula), `key-font-size`, `key-color` (com alfa, como `foreground 40%`) e `key-margin` (distância
+  da base do cartão até a letra; ícone e rótulo não se movem). Peso e família são os do rótulo.
   `width`, `height`, `radius` (cantos), `border-width`, `spacing` (ícone e rótulo),
   `icon-size`, `font-size`, `font-weight`, `show-icon` e `show-label` (true/false), `label-position`
   (`below`: rótulo abaixo do ícone; `right`: à direita; `above`: acima), e a sombra (`shadow`,
