@@ -29,7 +29,7 @@ TECLAS:
     letra do botão            Segura para ativar o botão (l sair, s suspender, r reiniciar, d desligar)
     Esc                       Fecha (um clique fora dos botões também fecha)
 
-Segurar o Enter, a letra ou o botão esquerdo do mouse por um tempo (`hold-ms`, 1000 ms por
+Segurar o Enter, a letra ou o botão esquerdo do mouse por um tempo (`hold-ms`, 500 ms por
 padrão) ativa o botão; ao soltar antes, nada acontece. Com `hold-ms = 0`, a ativação é imediata.
 
 CONFIGURAÇÃO:
@@ -153,7 +153,7 @@ fn text(conf: &Conf, section: &str, key: &str) -> Option<String> {
 }
 
 /// Tempo padrão de `hold-ms`, em milissegundos.
-const HOLD_MS_PADRAO: u64 = 1000;
+const HOLD_MS_PADRAO: u64 = 500;
 
 /// Tempo de segurar um botão, em milissegundos: de 0 (desliga) a 10000.
 fn parse_hold(v: &str) -> Result<u64, String> {
@@ -226,7 +226,7 @@ mod tests {
         let ids: Vec<ActionId> = c.actions.iter().map(|a| a.id).collect();
         assert_eq!(ids, ActionId::ALL.to_vec());
         assert_eq!(c.selected, ActionId::Logout);
-        assert_eq!(c.hold, Duration::from_millis(1000));
+        assert_eq!(c.hold, Duration::from_millis(500));
         assert_eq!(c.action(ActionId::Suspend).key, Some('s'));
         assert!(!c.action(ActionId::Suspend).confirm);
         assert!(c.action(ActionId::Poweroff).confirm);
@@ -300,7 +300,7 @@ mod tests {
         assert!(c.hold.is_zero());
         let (c, d) = run("[general]\nhold-ms = 10001\n", &[]);
         assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
-        assert_eq!(c.hold, Duration::from_millis(1000));
+        assert_eq!(c.hold, Duration::from_millis(500));
         let (_, d) = run("[general]\nhold-ms = rapido\n", &[]);
         assert_eq!(d.messages().len(), 1, "{:?}", d.messages());
     }

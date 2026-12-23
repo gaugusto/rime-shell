@@ -31,7 +31,7 @@ esquerdo sobre ele o ativa.
 ### Segurar para ativar
 
 Ativar um botão exige segurar: o Enter, a letra de atalho ou o botão esquerdo do mouse precisa ficar
-pressionado pelo tempo de `hold-ms` (1000 ms por padrão). Enquanto isso, o botão se enche da
+pressionado pelo tempo de `hold-ms` (500 ms por padrão). Enquanto isso, o botão se enche da
 esquerda para a direita, na cor `hold-color`, e o texto e o ícone trocam para `hold-foreground`.
 Soltar antes do fim cancela, sem executar nada. Quando a barra completa, a ação roda uma vez, sem
 precisar soltar a tecla.
